@@ -45,7 +45,10 @@ packages/plugin-sdk/src/        Bounded JSON-RPC streams and child-process lifec
 src/game_automation/
   __init__.py                   Package version metadata only
   __main__.py                   python -m game_automation entry
-  cli.py                        Command-line parsing and dispatch
+  cli.py                        Command-line entry point and process errors
+  cli_arguments.py              Command names, options and help text
+  cli_dispatch.py               Command routing and store access policy
+  command_handlers/             Workflow, report and observability command handlers
   contracts.py                  JSON Schema loading and validation
   errors.py                     Framework errors and default messages
   utilities/                    Shared filesystem, value, redaction and capacity helpers
@@ -58,6 +61,10 @@ src/game_automation/
   plugin_sdk/                   JSON-RPC, bounded commands, images and credential/privacy helpers
   prompting/                    Shared resource resolution and batch-pinned AI inputs
   reporting/
+    live.py                     Loopback viewer startup
+    live_http.py                HTTP request handling and read-only snapshots
+    live_routes.py              Viewer routes and report access rules
+    live_reports.py             Report documents and data assembled from committed evidence
     trace.py                    Offline execution/context report
     compact_trace.py            Bounded rendering for long traces
     gameplay.py                 Decisions, action timing and gameplay evidence
@@ -106,6 +113,10 @@ Exploration sends page and element updates through the existing storage command.
 commits each repair with its trace before yielding. The neighborhood cache serves committed page
 snapshots, and transaction reads go straight to the repository so rolled-back data stays out of
 the cache.
+
+The CLI opens a store according to the selected command's access policy. The viewer handles each
+request in its own read-only snapshot so report composition sees one consistent revision. HTTP
+routing owns the readiness and ownership checks. Report builders consume the same snapshot.
 
 Report rendering is separate from event collection and device authority. Source templates, CSS and
 JavaScript stay together under `reporting/web/`; exported HTML lives under the selected execution's
