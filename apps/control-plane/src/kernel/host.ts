@@ -122,7 +122,7 @@ export class Host {
     const bound = this.store
       .events(this.runId, { kinds: ['device.session.bound'], limit: 1 })
       .at(-1);
-    const apkKey = this.store.reservedApk(input.session.instance_id);
+    const apkKey = this.store.reservations.reservedApk(input.session.instance_id);
     if (
       task['kind'] !== 'gameplay' ||
       input.package_name !== task['target'] ||

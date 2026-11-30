@@ -5,6 +5,12 @@
   without BOM and LF line endings.
 - Keep code minimal and cohesive. Implement current requirements; avoid speculative abstractions,
   duplicate logic, unused helpers, demonstration branches, and unnecessary dependencies.
+- Design stateful business components as objects with explicit responsibilities and dependencies.
+  Keep orchestration, business policies, storage and provider integration in separate modules.
+  Extract named methods for guards and state transitions. Keep stateless transformations as
+  focused functions. Use named constants for business rules, defaults and messages, and enums
+  for shared states and discriminators. For wire values, keep the contract authoritative and
+  preserve serialized values across refactors.
 - Put implementations in explicitly named modules, not __init__.py. Keep the root package initializer
   for version metadata; internal directories use implicit namespace packages and explicit imports.
   Group report renderers under reporting/ and HTML/CSS/JavaScript resources under reporting/web/.

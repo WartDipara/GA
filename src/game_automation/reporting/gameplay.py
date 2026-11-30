@@ -34,6 +34,8 @@ REPORT_KINDS = (
     "ai.usage",
     "gameplay.battle.observed",
     "gameplay.battle.advanced",
+    "gameplay.battle.plan.execution",
+    "gameplay.model.request",
     "gameplay.progress.restored",
     "gameplay.observation",
     "gameplay.recovery",
@@ -160,6 +162,8 @@ def write_html(store, run_id, report):
             "wait_duration_ms",
             "verified_business_goals",
             "stage_advances",
+            "model_request_duration_ms",
+            "battle_plan_executions",
             "lifecycle",
             "finalization_issues",
         )
@@ -225,6 +229,7 @@ def gameplay_report(store, run_id):
     waits = selected("gameplay.wait")
     reasons = Counter(item["reason"] for item in selected("gameplay.planner.requested"))
     agent_nodes = selected("gameplay.agent.started")
+    model_requests = selected("gameplay.model.request")
     lead_roles = {"test-lead"}
     lead_roles.update(item["role"] for item in agent_nodes if item.get("job_title") == "Test Lead")
     reasons.update(item["question"] for item in agent_nodes if item["role"] in lead_roles)
@@ -261,6 +266,10 @@ def gameplay_report(store, run_id):
         "unresolved_outcomes": selected("gameplay.outcome.unknown"),
         "battle_progress": selected("gameplay.battle.observed"),
         "stage_advances": selected("gameplay.battle.advanced"),
+        "model_request_duration_ms": (
+            sum(item["duration_ms"] for item in model_requests) if model_requests else None
+        ),
+        "battle_plan_executions": selected("gameplay.battle.plan.execution"),
         "usage": selected("ai.usage") or None,
         "checkpoint": next(
             (

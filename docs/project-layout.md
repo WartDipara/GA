@@ -13,9 +13,14 @@ tools/                          Maintained build and contract-generation tools
 apps/control-plane/src/
   service.ts                    TypeScript execution service
   kernel/                       Plugin host and device authorization
-  storage/                      Sole SQLite writer and event persistence
+  storage/                      Sole SQLite writer, event persistence and domain repositories
   workflow/                     Batch scheduler, lifecycle and recovery
-  gameplay/                     Planning, routines, progress and outcome verification
+  gameplay/
+    perception.ts               Observation sampling and low-cost visual facts
+    routine.ts                  Shared routine execution, reconciliation and step settlement
+    routine-guards.ts           Local predicates and exit evidence policy
+    battle-plan.ts              Victory plan lifecycle and independent acceptance
+    model-requests.ts           Model capability timing and request counts
   reporting/                    Publication policy, component timing and minimal outcome reports
   utilities/                    File, value, hashing, redaction and capacity helpers
 packages/contracts/src/         Shared generated contract validation and structured errors
@@ -68,6 +73,11 @@ See the [Python 3.12 import reference](https://docs.python.org/3.12/reference/im
 and [PEP 420](https://peps.python.org/pep-0420/) for the language rules.
 
 ## Boundaries and generated data
+
+Stateful workflow components own their dependencies and transitions. Repositories own data access
+within the single writer. Device reservation policy lives in `storage/device-reservations.ts`.
+Protocol schemas define serialized values. Domain enums and named constants make those values and
+their local decision rules explicit at call sites.
 
 Report rendering is separate from event collection and device authority. Source templates, CSS and
 JavaScript stay together under `reporting/web/`; exported HTML lives under the selected execution's

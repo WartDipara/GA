@@ -2,10 +2,15 @@ import { checkpointHash } from '../utilities/hashing.js';
 import { object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { integer } from '../utilities/values.js';
+import { BattlePhase, BattleResult, battleMessages, battlePolicy } from './battle-policy.js';
 import { Battle } from './battle.js';
+import { BattlePlans } from './battle-plan.js';
 import { Exploration } from '../exploration/controller.js';
 import { Knowledge } from './knowledge.js';
-import { executeRoutine, Perception, route, verifiesLocalOutcome, type View } from './local.js';
+import { Perception, type View } from './perception.js';
+import { modelDelta } from './model-requests.js';
+import { RoutineExecutor } from './routine.js';
+import { route, verifiesLocalOutcome } from './routine-guards.js';
 import type { AgentDirectory } from './agent-directory.js';
 import { TestAgents, type Assessment } from './agents.js';
 import { PassiveWait } from './passive-wait.js';
@@ -21,14 +26,13 @@ async function complete(
   agents: TestAgents,
   decision: Decision,
   view: View,
-  battle: Battle | null,
 ): Promise<void> {
   const observation = view.observation;
   const progress = runtime.progress.data;
-  if (battle && !battle.verified())
+  if (runtime.task['goal'] === battlePolicy.goal)
     throw new FrameworkError(
       ErrorCode.GAMEPLAY_BLOCKED,
-      'Battle completion requires settlement and a new stage marker',
+      battleMessages.completionRequiresPlan,
     );
   if (
     !progress.identity ||
@@ -48,20 +52,14 @@ async function complete(
     );
   const goal = text(runtime.task['goal']);
   const interaction = progress.paths.findLast((path) => path.status === 'verified' && path.type === 'tap');
-  const advancement = battle?.data.advances.findLast((item) => item.run_id === runtime.runId);
-  const historical = advancement
-    ? [advancement.settlement.observation_id, advancement.observation_id]
-    : [interaction?.before, interaction?.after].filter((id): id is string => Boolean(id));
+  const historical = [interaction?.before, interaction?.after].filter((id): id is string => Boolean(id));
   const acceptance = await agents.judge(view, `Verify the recorded acceptance conditions for ${goal}.`, {
     goal,
     conditions: goal === 'explore'
       ? 'The reachable frontier is settled, visible viewports were scanned and the root was rechecked.'
-      : goal === 'advance-battle'
-        ? 'A victory settlement is followed by a different stage marker in this execution.'
-        : 'The full bound identity reached gameplay and one benign interaction was verified.',
+      : 'The full bound identity reached gameplay and one benign interaction was verified.',
     identity: progress.identity,
     verified_paths: progress.paths.filter((path) => path.status === 'verified').slice(-5),
-    battle: battle?.data ?? null,
     exploration: agents.catalog?.context() ?? null,
   }, null, historical);
   if (acceptance.status !== 'verified')
@@ -135,7 +133,7 @@ export async function runTestWorkflow(
   const catalog = exploration?.catalog ?? null;
   await catalog?.reconcileLedger();
   const knowledge = new Knowledge(runtime);
-  const battle = runtime.task['goal'] === 'advance-battle' ? new Battle(runtime) : null;
+  const battle = runtime.task['goal'] === battlePolicy.goal ? new Battle(runtime) : null;
   const progress = runtime.progress.data;
   const watchdog = new Watchdog(
     runtime,
@@ -147,6 +145,12 @@ export async function runTestWorkflow(
   const judgeId = directory.agent('Evidence Judge').id;
   const leadId = directory.agent('Test Lead').id;
   let view = await perception.settle(initial);
+  const plans = battle ? new BattlePlans(runtime, battle, agents) : null;
+  const retained = plans?.restore();
+  if (plans && retained) {
+    await plans.execute(retained, view);
+    return;
+  }
   let cachedSteps = 0;
   let cycles = 0;
   for (;;) {
@@ -183,12 +187,12 @@ export async function runTestWorkflow(
         view = await perception.settle(view.observation);
       }
     }
-    if (!catalog && !progress.pending && !passiveState && !watchdog.reconciling && cachedSteps < 5) {
+    if (!catalog && !battle && !progress.pending && !passiveState && !watchdog.reconciling && cachedSteps < 5) {
       const steps = knowledge.routine(view.observation, view.facts).slice(0, 5 - cachedSteps);
       if (steps.length) {
         runtime.record('gameplay.cache.hit', { steps: steps.length });
         try {
-          view = await executeRoutine(runtime, view.observation, steps, view.facts);
+          view = await new RoutineExecutor(runtime).execute(view.observation, steps, view.facts);
           cachedSteps += steps.length;
         } catch (error) {
           if (
@@ -249,6 +253,7 @@ export async function runTestWorkflow(
       if (pending.action_id) await catalog?.reconcileLedger(pending.action_id);
       runtime.record('gameplay.outcome.reused', { action_id: pending.action_id, ...recorded });
     }
+    const beforePlanning = agents.modelMetrics();
     const decision = await agents.decide(view, selection.reason, assessment, pending ? 0 : limit, pending);
     const projection = exploration && !recorded && pending?.exploration ? pending : null;
     if (pending && !projection) {
@@ -273,12 +278,23 @@ export async function runTestWorkflow(
       });
     }
     watchdog.review(decision, view, pending, assessment);
+    if (plans && decision.disposition === battlePolicy.disposition) {
+      const metrics = modelDelta(beforePlanning, agents.modelMetrics());
+      const cursor = plans.save(decision, view, metrics);
+      await plans.execute(cursor, view);
+      return;
+    }
     await updateIdentity(runtime, agents, decision, view);
     runtime.progress.update(decision, view.observation.observation_id);
     const phase = decision.battle_progress;
-    if (battle && phase && (phase.phase !== battle.data.phase ||
-        (phase.stage && phase.stage !== battle.data.stage) ||
-        (phase.settlement_result === 'victory' && !battle.data.settlement))) {
+    const victory = phase?.phase === BattlePhase.Settlement && phase.settlement_result === BattleResult.Victory;
+    if (battle && victory && decision.disposition !== 'blocked') {
+      watchdog.withoutDispatch(view.observation, battlePolicy.victoryWithoutPlan);
+      view = await perception.settle(view.observation);
+      continue;
+    }
+    if (battle && phase && !victory && (phase.phase !== battle.data.phase ||
+        (phase.stage && phase.stage !== battle.data.stage))) {
       const verified = await agents.judge(view, 'Verify the visible battle phase, stage and settlement claims.', {
         candidate: phase, previous_state: battle.data,
       });
@@ -287,7 +303,7 @@ export async function runTestWorkflow(
         view = await perception.wait(view.observation);
         continue;
       }
-      battle.update(phase, view.observation, judgeId);
+      battle.update(phase, view.observation);
     }
     progress.checkpoint = {
       run_id: runtime.runId,
@@ -310,7 +326,7 @@ export async function runTestWorkflow(
           next: exploration.hint(),
         });
         if (!exploration.hint() && exploration.complete(page)) {
-          await complete(runtime, agents, decision, view, battle);
+          await complete(runtime, agents, decision, view);
           return;
         }
         if (await exploration.redirect(decision, page, view.observation, 'lead-branch-blocked'))
@@ -335,7 +351,7 @@ export async function runTestWorkflow(
         watchdog.withoutDispatch(view.observation, 'unsettled-exploration-frontier', page?.id);
         continue;
       }
-      await complete(runtime, agents, decision, view, battle);
+      await complete(runtime, agents, decision, view);
       return;
     }
     if (cycles >= maximumWorkflowCycles)
@@ -346,7 +362,7 @@ export async function runTestWorkflow(
         'Planning boundary reached before dispatching another action',
       );
     if (requestedWait) {
-      view = await perception.wait(view.observation, battle?.data.phase === 'active' ? 30 : 0);
+      view = await perception.wait(view.observation, battle?.data.phase === BattlePhase.Active ? battlePolicy.activeWaitSeconds : 0);
       continue;
     }
     if (!decision.action) throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID);

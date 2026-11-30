@@ -10,10 +10,12 @@ import { strings, uid, type Fields } from '../utilities/values.js';
 import { within } from '../utilities/files.js';
 import type { Catalog } from '../exploration/catalog.js';
 import { type AgentDirectory, type GameplayAgent, type GameplayJob } from './agent-directory.js';
+import { battlePolicy } from './battle-policy.js';
 import { rectangle, projectAction } from './coordinates.js';
 import { verifyPlanningDependencies } from './dependencies.js';
 import { Handoffs, type ContextRequest } from './handoff.js';
-import type { View } from './local.js';
+import { ModelRequests, type ModelMetrics } from './model-requests.js';
+import type { View } from './perception.js';
 import type { Runtime } from './runtime.js';
 import type { Coordinates, Decision, Observation, Pending } from './types.js';
 import type { Watchdog } from './watchdog.js';
@@ -42,6 +44,7 @@ const triggers: Record<Skill, string> = {
 export class TestAgents {
   turns = 0;
   private leadCalls = 0;
+  private readonly requests: ModelRequests;
   private readonly handoffs: Handoffs;
   private readonly codex: Fields;
   private readonly active: Set<Skill>;
@@ -62,6 +65,11 @@ export class TestAgents {
     };
     this.handoffs = new Handoffs(runtime);
     this.active = new Set();
+    this.requests = new ModelRequests(runtime);
+  }
+
+  modelMetrics(): ModelMetrics {
+    return this.requests.snapshot();
   }
 
   private async image(runId: string, id: string, reference: string): Promise<Image> {
@@ -155,7 +163,8 @@ export class TestAgents {
           ? runtime.store.session(runtime.runId, role) : null,
         turn,
       };
-      const result = decode('ai-decide-result', await runtime.call('ai.decide', request, null, span));
+      const outputValue = await this.requests.invoke(role, agent.model, request, span, parent);
+      const result = decode('ai-decide-result', outputValue);
       const response = decode(output, result.decision);
       const fields = object(response);
       const summary = {
@@ -342,7 +351,13 @@ export class TestAgents {
         if (decision.observation_id !== observation.observation_id ||
             !decision.evidence_refs.includes(observation.observation_id))
           throw new FrameworkError(ErrorCode.STALE_OBSERVATION);
-        if (['action', 'wait', 'complete', 'blocked'].includes(decision.disposition)) {
+        if (decision.disposition === battlePolicy.disposition || decision.battle_plan) {
+          if (decision.disposition !== battlePolicy.disposition || !decision.battle_plan ||
+              (pending && assessment?.status !== 'verified') ||
+              handoff.goal !== battlePolicy.goal || decision.action || decision.risk !== 'none')
+            throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID, 'Invalid battle plan disposition');
+        }
+        if (['action', battlePolicy.disposition, 'wait', 'complete', 'blocked'].includes(decision.disposition)) {
           if (decision.action?.type === 'credential' && !this.active.has('game-entry'))
             throw new FrameworkError(ErrorCode.CAPABILITY_DENIED, 'Credential input requires the entry Skill');
           return this.nativeDecision(decision, coordinates, span);
@@ -385,8 +400,20 @@ export class TestAgents {
 
   private nativeDecision(decision: Decision, coordinates: Coordinates, span: string): Decision {
     const inventory = decision.exploration;
+    const plan = decision.battle_plan;
+    const nativePlan = plan ? {
+      ...plan,
+      steps: plan.steps.map((step) => {
+        if (!step.point) return step;
+        const [x, y] = step.point;
+        const [left, top] = rectangle([x, y, x + 1, y + 1], coordinates, true);
+        const translated = { ...step, point: [left, top] };
+        return translated;
+      }),
+    } : null;
     const native = decode('test-lead-decision', {
       ...decision,
+      ...(plan ? { battle_plan: nativePlan } : {}),
       action: projectAction(decision.action, coordinates, true),
       sensitive_regions: decision.sensitive_regions.map((bounds) => rectangle(bounds, coordinates, true)),
       exploration: inventory ? {
@@ -409,7 +436,8 @@ export class TestAgents {
     evidence: Fields,
     pending: Pending | null = null,
     requiredHistory: string[] = [],
-  ): Promise<Assessment> {
+    includeBattleStage = false,
+  ): Promise<Assessment & Pick<Verdict, 'battle_stage'>> {
     const { runtime } = this;
     const observation = view.observation;
     const judge = this.directory.agent('Evidence Judge');
@@ -471,6 +499,7 @@ export class TestAgents {
         const result = {
           status: verdict.status, reason: verdict.reason, evidence_refs: verdict.evidence_refs,
           missing_evidence: verdict.missing_evidence,
+          ...(includeBattleStage && verdict.battle_stage ? { battle_stage: verdict.battle_stage } : {}),
         };
         return result;
       } else {

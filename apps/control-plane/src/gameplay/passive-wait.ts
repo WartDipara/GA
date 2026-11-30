@@ -1,7 +1,7 @@
 import { checkpointHash } from '../utilities/hashing.js';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import type { TestAgents } from './agents.js';
-import type { Perception, View } from './local.js';
+import type { Perception, View } from './perception.js';
 import type { Runtime } from './runtime.js';
 import type { Decision, Observation, Progress } from './types.js';
 

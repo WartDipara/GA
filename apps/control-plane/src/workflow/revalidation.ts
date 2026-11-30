@@ -28,7 +28,7 @@ export async function revalidateDeviceStage(
     throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
   if (kind === 'installation') {
     const apkKey = `${text(task['source_run'])}:${String(task['apk_index'])}`;
-    if (store.reservedApk(actual.instance_id) !== apkKey) {
+    if (store.reservations.reservedApk(actual.instance_id) !== apkKey) {
       store.event(runId, 'workflow.stage.revalidated', {
         child_run: child, kind, reusable: false, reason: 'reservation-changed',
       }, { parent_span_id: span });

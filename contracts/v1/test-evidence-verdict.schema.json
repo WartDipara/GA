@@ -16,6 +16,11 @@
       "minLength": 1,
       "maxLength": 2000
     },
+    "battle_stage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
     "evidence_refs": {
       "type": "array",
       "items": {

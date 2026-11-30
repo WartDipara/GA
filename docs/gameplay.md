@@ -10,7 +10,7 @@ access, image processing, credentials, and model transport as independent capabi
 
 | Role | Responsibility |
 | --- | --- |
-| Test lead | Own the goal, select a Skill, ask for missing context, delegate an observation, or propose one action. |
+| Test lead | Own the goal, select a Skill, request evidence, delegate an observation, or propose an action or a guarded battle plan. |
 | Evidence judge | Independently assess the outcome of an action, observed identity or battle state, or the evidence for goal completion. |
 | Interface worker | Read visible interface text, controls, and state from one screenshot. |
 | Exploration worker | List visible entries and scroll candidates for the current viewport. |
@@ -23,6 +23,19 @@ intent before dispatch, then checks local predicates or invokes the evidence jud
 action remains in the ledger and blocks new device inputs until reconciled.
 
 ## Handoffs and Skills
+
+For `advance-battle`, the test lead can propose one to five guarded taps in a single decision at a
+visible victory. The routine executor resolves each later target from fresh accessible-control facts,
+records the intent, and commits the next step only after matching stable exit evidence in the same
+game process. On interruption it reuses the original pending action ID and checks fresh observations
+before any further tap. The evidence judge accepts the complete sequence by citing the victory and
+final observations and returning the visible next-stage marker. The verdict and goal completion are
+committed together.
+
+Trace records `gameplay.model.request` for each `ai.decide` invocation with role, configured model
+and elapsed time. `gameplay.battle.plan` and `gameplay.battle.plan.execution` report separate model
+call counts and total model-call time for planning and routine execution or acceptance, linked by
+the plan event ID across recovery. These counts describe capability calls, including failed attempts.
 
 A handoff includes the task goal, current observation, last verified milestone or interaction,
 pending action, and a versioned index of retained execution records. The lead also receives bound

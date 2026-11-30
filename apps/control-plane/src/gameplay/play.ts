@@ -7,7 +7,8 @@ import { within } from '../utilities/files.js';
 import { type Fields } from '../utilities/values.js';
 import { previousClose } from '../storage/lifecycle.js';
 import type { Execution } from '../workflow/execution.js';
-import { executeRoutine, Perception } from './local.js';
+import { Perception } from './perception.js';
+import { RoutineExecutor } from './routine.js';
 import { AgentDirectory } from './agent-directory.js';
 import type { Assessment } from './agents.js';
 import { readSettlement, settleAction } from './settlement.js';
@@ -35,7 +36,7 @@ async function reconcile(runtime: Runtime, observation: Observation): Promise<vo
   const awaitingProjection = checkpoint && readSettlement(runtime, checkpoint);
   const previous = checkpoint?.action_id
     ? runtime.store.deviceAction(checkpoint.run_id, checkpoint.action_id)
-    : runtime.store.latestAction(runtime.runId);
+    : runtime.store.latestAction(checkpoint?.run_id ?? runtime.runId);
   if (checkpoint?.action_id && !previous)
     throw new FrameworkError(ErrorCode.ACTION_ALREADY_DISPATCHED, 'Checkpoint action is missing from the ledger');
   let resolved = true;
@@ -82,6 +83,8 @@ async function reconcile(runtime: Runtime, observation: Observation): Promise<vo
     if (pending.run_id !== priorRun || (pending.action_id && pending.action_id !== actionId))
       throw new FrameworkError(ErrorCode.ACTION_ALREADY_DISPATCHED, 'Checkpoint and action ledger disagree');
     pending.action_id = actionId;
+    if (pending.routine_plan_event && runtime.task['goal'] !== 'advance-battle')
+      throw new FrameworkError(ErrorCode.ACTION_ALREADY_DISPATCHED, 'Resume the pending battle plan');
     if (pending.routine_step !== undefined && runtime.task['goal'] === 'routine') {
       progress.pending = pending;
       resolved = false;
@@ -169,7 +172,7 @@ async function playBound(runtime: Runtime, agents: AgentDirectory): Promise<void
     settleAction(runtime, pending, after, assessment, 'device-runtime', true);
   } else if (goal === 'routine') {
     const routine = decode('gameplay-routine', { steps: runtime.task['actions'] });
-    await executeRoutine(runtime, observation, routine.steps);
+    await new RoutineExecutor(runtime).execute(observation, routine.steps);
   } else if (goal === 'capture') {
     const view = await new Perception(runtime).settle(observation);
     observation = view.observation;

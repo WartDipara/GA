@@ -43,21 +43,21 @@ export async function verifyWorkflowDevices(
         throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
       // Only a bound preprocessing child identifies the same APK workspace on resume.
       const apkKey = sourceRun ? `${sourceRun}:${apkIndex}` : null;
-      if (sourceRun && apkKey) store.assertDeviceWorkspaceAttached(sourceRun, apkKey);
-      const { existing, conflicts, transferable } = store.deviceReservation(
+      if (sourceRun && apkKey) store.reservations.assertDeviceWorkspaceAttached(sourceRun, apkKey);
+      const { existing, conflicts, transferable } = store.reservations.deviceReservation(
         session.instance_id, instanceIndex, apkKey,
       );
       if (conflicts.length) {
-        const owners = conflicts.map((binding) => store.deviceReservationOwner(binding));
+        const owners = conflicts.map((binding) => store.reservations.deviceReservationOwner(binding));
         device['status'] = 'conflict';
         device['owners'] = owners;
-        throw store.deviceReservationError(instanceIndex, owners);
+        throw store.reservations.deviceReservationError(instanceIndex, owners);
       }
       device['status'] = existing ? 'reserved-for-workspace' : 'available';
-      if (existing) device['owners'] = [store.deviceReservationOwner(existing)];
+      if (existing) device['owners'] = [store.reservations.deviceReservationOwner(existing)];
       if (transferable.length) {
         device['status'] = 'available-for-handoff';
-        device['owners'] = transferable.map((binding) => store.deviceReservationOwner(binding));
+        device['owners'] = transferable.map((binding) => store.reservations.deviceReservationOwner(binding));
       }
     }
   } catch (error) {

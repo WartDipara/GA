@@ -19,4 +19,7 @@ Battle needs a victory settlement and a different subsequent stage marker. Anima
 image, and process recovery alone do not prove completion. Cite exact supplied observation IDs.
 Every verified or deviated verdict must cite all IDs in `required_observation_ids`. Return unknown
 with the evidence gaps if the supplied observations cannot support a final verdict.
+When the question requests battle-stage acceptance, return `battle_stage` with the actual visible
+next-stage marker on a verified result. Check the settlement and final observation IDs named in the
+input. Interpret a proposed next-stage label only as a hint.
 Request a specific transcript page or read-only comparison only if it can answer the current question.

@@ -312,6 +312,12 @@
             },
             "routine_boot_id": {
               "type": "string"
+            },
+            "routine_process": {
+              "type": "string"
+            },
+            "routine_plan_event": {
+              "type": "string"
             }
           },
           "required": [
@@ -949,6 +955,60 @@
         "run_id",
         "next_step",
         "blocked"
+      ],
+      "additionalProperties": false
+    },
+    "battle_plan": {
+      "type": "object",
+      "properties": {
+        "process": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "next_step": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "after": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "run_id": {
+              "type": "string"
+            },
+            "observation_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id",
+            "observation_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "process",
+        "run_id",
+        "event_id",
+        "next_step",
+        "blocked",
+        "accepted",
+        "after"
       ],
       "additionalProperties": false
     }

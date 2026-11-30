@@ -4,7 +4,7 @@ import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { integer, type Fields } from '../utilities/values.js';
 import type { Runtime } from './runtime.js';
 import type { Decision, Observation, Pending, Progress } from './types.js';
-import type { View } from './local.js';
+import type { View } from './perception.js';
 import type { Assessment } from './agents.js';
 
 export class Watchdog {

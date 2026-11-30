@@ -5,7 +5,7 @@ import { within } from '../utilities/files.js';
 import type { Runtime } from '../gameplay/runtime.js';
 import type { Assessment } from '../gameplay/agents.js';
 import { settleAction } from '../gameplay/settlement.js';
-import type { View } from '../gameplay/local.js';
+import type { View } from '../gameplay/perception.js';
 import type { Action, Decision, Observation, Pending } from '../gameplay/types.js';
 import { Catalog, signature, type Element, type Page } from './catalog.js';
 import { canComplete, destination } from './frontier.js';
