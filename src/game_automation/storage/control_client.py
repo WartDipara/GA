@@ -14,6 +14,9 @@ from game_automation.utilities.files import FileLock
 from game_automation.utilities.values import digest, uid
 
 MAX_MESSAGE = 8 * 1024 * 1024
+HANDSHAKE_SECONDS = 5
+STARTUP_SECONDS = 15
+IO_SECONDS = 10
 
 
 def verify_build(root):
@@ -48,21 +51,32 @@ class ControlClient:
         self.received = bytearray()
         self.fingerprint = digest((root / "var/cache/typescript/control_plane.mjs").read_bytes())
 
-    def connect(self):
+    def connect(self, *, timeout=HANDSHAKE_SECONDS):
+        deadline = time.monotonic() + timeout
         if self.closed:
             raise FrameworkError(ErrorCode.CLOSED)
         endpoint_path = self.root / "var/cache/control-plane/endpoint.json"
         endpoint = json.loads(endpoint_path.read_text(encoding="utf-8"))
-        port = endpoint["port"]
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise FrameworkError(ErrorCode.INVALID_PROTOCOL)
-        hello = {"token": endpoint["token"], "fingerprint": self.fingerprint}
-        self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
+        if not isinstance(endpoint, dict):
+            raise ValueError("Invalid control endpoint")
+        port = endpoint.get("port")
+        token = endpoint.get("token")
+        if (
+            type(port) is not int
+            or not 1 <= port <= 65535
+            or not isinstance(token, str)
+            or not token
+        ):
+            raise ValueError("Invalid control endpoint")
+        hello = {"token": token, "fingerprint": self.fingerprint}
+        self.socket = socket.create_connection(
+            ("127.0.0.1", port), timeout=self._remaining(deadline)
+        )
         if self.closed:
             self.close()
             raise FrameworkError(ErrorCode.CLOSED)
         try:
-            response = self.request("hello", hello)
+            response = self.request("hello", hello, timeout=self._remaining(deadline))
             if not isinstance(response, dict) or response.get("fingerprint") != self.fingerprint:
                 raise FrameworkError(ErrorCode.RUNTIME_CHANGED)
         except BaseException:
@@ -76,10 +90,9 @@ class ControlClient:
         verify_build(root)
         if os.name != "nt":
             raise FrameworkError(ErrorCode.UNSUPPORTED_PLATFORM)
-        try:
-            return cls(root).connect()
-        except (OSError, ValueError, KeyError):
-            pass
+        existing = cls(root)._connect_available(HANDSHAKE_SECONDS)
+        if existing is not None:
+            return existing
         executable = shutil.which("node")
         if not executable:
             raise FrameworkError(ErrorCode.NODE_UNAVAILABLE)
@@ -95,15 +108,33 @@ class ControlClient:
                 stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                try:
-                    return cls(root).connect()
-                except (OSError, ValueError, KeyError):
-                    if process.poll() is not None:
-                        break
-                    time.sleep(0.05)
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while (remaining := deadline - time.monotonic()) > 0:
+                client = cls(root)._connect_available(min(remaining, HANDSHAKE_SECONDS))
+                if client is not None:
+                    return client
+                if process.poll() is not None:
+                    break
+                time.sleep(min(0.05, max(0, deadline - time.monotonic())))
         raise FrameworkError(ErrorCode.TRACE_UNAVAILABLE, "Cannot connect to the control plane")
+
+    def _connect_available(self, timeout):
+        try:
+            return self.connect(timeout=timeout)
+        except (OSError, ValueError, KeyError):
+            return None
+        except FrameworkError as exc:
+            # Only transport failures during hello can be retried. Keep server refusals visible.
+            if exc is not self.failure:
+                raise
+            return None
+
+    @staticmethod
+    def _remaining(deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
 
     def request(self, method, params, *, timeout=30):
         with self.lock:
@@ -117,11 +148,14 @@ class ControlClient:
             encoded = (json.dumps(envelope, ensure_ascii=False, allow_nan=False) + "\n").encode()
             if len(encoded) > MAX_MESSAGE:
                 raise FrameworkError(ErrorCode.MESSAGE_TOO_LARGE)
+            deadline = time.monotonic() + timeout if timeout is not None else None
             try:
-                connection.settimeout(10)
+                connection.settimeout(
+                    IO_SECONDS if deadline is None else min(IO_SECONDS, self._remaining(deadline))
+                )
                 connection.sendall(encoded)
                 while True:
-                    line = self._receive(connection, timeout)
+                    line = self._receive(connection, deadline)
                     response = json.loads(line)
                     if not isinstance(response, dict) or "method" not in response:
                         break
@@ -188,9 +222,9 @@ class ControlClient:
             raise FrameworkError(ErrorCode.MESSAGE_TOO_LARGE)
         connection.sendall(encoded)
 
-    def _receive(self, connection, timeout):
-        deadline = time.monotonic() + timeout if timeout is not None else None
+    def _receive(self, connection, deadline):
         while True:
+            remaining = self._remaining(deadline) if deadline is not None else IO_SECONDS
             newline = self.received.find(b"\n")
             if newline >= 0:
                 if newline >= MAX_MESSAGE:
@@ -200,10 +234,7 @@ class ControlClient:
                 return line
             if len(self.received) >= MAX_MESSAGE:
                 raise ValueError
-            remaining = deadline - time.monotonic() if deadline is not None else 10
-            if remaining <= 0:
-                raise TimeoutError
-            readable, _, _ = select.select([connection], [], [], min(10, remaining))
+            readable, _, _ = select.select([connection], [], [], min(IO_SECONDS, remaining))
             if not readable:
                 if deadline is None:
                     # Liveness checks never resubmit the outstanding operation.

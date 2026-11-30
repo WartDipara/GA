@@ -9,6 +9,7 @@ from string import Template
 
 from game_automation.errors import ErrorCode, FrameworkError
 from game_automation.storage.sql_queries import read_query
+from game_automation.utilities.files import within
 
 from .agent_trace import agent_view, render_retained_trace
 from .history import execution_index, history_view, render_execution, render_history, task_document
@@ -156,11 +157,11 @@ class LiveReports:
         return decorate_document(self.store, run_id, document, "trace.html")
 
     def retained_document(self, run_id, relative):
-        document = (self.store.run_dir(run_id) / relative).read_text("utf-8")
+        document = self.retained_text(run_id, relative)
         return self.decorate(run_id, relative, document)
 
     def retained_text(self, run_id, relative):
-        return (self.store.run_dir(run_id) / relative).read_text("utf-8")
+        return within(self.store.run_dir(run_id), relative).read_text("utf-8")
 
     def decorate(self, run_id, relative, document):
         return decorate_document(self.store, run_id, document, relative.rsplit("/", 1)[-1])

@@ -78,24 +78,28 @@ export class ProgressStore {
       this.data.recovery_attempts = attempts;
       this.store.event(this.runId, 'gameplay.recovery', recovery);
     }
-    const goals = { ...this.data.goals };
-    const milestones = { ...this.data.milestones };
+    // Model-chosen IDs are data, including names that JavaScript objects inherit.
+    const goals = new Map(Object.entries(this.data.goals));
+    const milestones = new Map(Object.entries(this.data.milestones));
     for (const proposal of decision.subgoals ?? []) {
-      const known = [goals[proposal.id], milestones[proposal.id]];
-      const references = new Set(
-        known.flatMap((record) => (record?.status === 'verified' ? record.evidence_refs : [])),
-      );
-      if (
-        proposal.status === 'verified' &&
-        !proposal.evidence_refs.every((ref) => references.has(ref)) &&
-        !proposal.evidence_refs.includes(observationId)
-      )
-        throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID, 'Subgoal proof is missing');
-      goals[proposal.id] = proposal;
+      if (proposal.status === 'verified') {
+        const known = [
+          Object.hasOwn(this.data.goals, proposal.id) ? this.data.goals[proposal.id] : undefined,
+          milestones.get(proposal.id),
+        ];
+        const references = new Set([observationId]);
+        for (const record of known) {
+          if (record?.status !== 'verified') continue;
+          for (const reference of record.evidence_refs) references.add(reference);
+        }
+        if (!proposal.evidence_refs.every((reference) => references.has(reference)))
+          throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID, 'Subgoal cites unverified evidence');
+      }
+      goals.set(proposal.id, proposal);
     }
-    if (Object.keys(goals).length > 100)
+    if (goals.size > 100)
       throw new FrameworkError(ErrorCode.GAMEPLAY_BLOCKED, 'Subgoal queue requires a new scope');
-    for (const goal of Object.values(goals)) {
+    for (const goal of goals.values()) {
       const visited = new Set<string>();
       const pending = [...goal.requires];
       while (pending.length) {
@@ -103,17 +107,17 @@ export class ProgressStore {
         if (
           !dependency ||
           dependency === goal.id ||
-          (!goals[dependency] && !milestones[dependency])
+          (!goals.has(dependency) && !milestones.has(dependency))
         )
           throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID, 'Invalid subgoal dependency');
         if (!visited.has(dependency)) {
-          pending.push(...(goals[dependency]?.requires ?? []));
+          pending.push(...(goals.get(dependency)?.requires ?? []));
           visited.add(dependency);
         }
       }
       if (
         goal.status === 'active' &&
-        goal.requires.some((key) => (goals[key] ?? milestones[key])?.status !== 'verified')
+        goal.requires.some((key) => (goals.get(key) ?? milestones.get(key))?.status !== 'verified')
       )
         throw new FrameworkError(ErrorCode.AI_OUTPUT_INVALID, 'Subgoal prerequisites are unmet');
     }
@@ -132,12 +136,12 @@ export class ProgressStore {
           'Progress update must cite the current observation',
         );
       }
-      milestones[proposal.id] = { ...proposal, run_id: this.runId };
+      milestones.set(proposal.id, { ...proposal, run_id: this.runId });
     }
-    if (Object.keys(milestones).length > 500)
+    if (milestones.size > 500)
       throw new FrameworkError(ErrorCode.GAMEPLAY_BLOCKED, 'Milestone scope is full');
-    this.data.goals = goals;
-    this.data.milestones = milestones;
+    this.data.goals = Object.fromEntries(goals);
+    this.data.milestones = Object.fromEntries(milestones);
   }
 
   save(): void {

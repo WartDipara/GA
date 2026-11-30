@@ -124,7 +124,7 @@ class LiveRoutes:
         if content_type == HTML:
             document = reports.decorate(run_id, relative, file_path.read_text(encoding="utf-8"))
             return self._document(document, path)
-        return Response(file_path.read_bytes(), content_type)
+        return Response(file_path, content_type)
 
     def _document(self, document, path):
         return Response(self.reports.document(document, path), HTML)
