@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 from download import Downloader
+from engine import inspect_engine
 from metadata import inspect_apk, preflight_aapt2
 from planning import plan_download
 
@@ -89,6 +90,7 @@ def create_handler(peer):
                 apk = await downloader.run(url)
                 require_disk_space(workspace, downloader.reserve_bytes)
                 metadata = await inspect_apk(apk, request["aapt2_executable"], worker_event)
+                metadata["engine_profile"] = await asyncio.to_thread(inspect_engine, apk)
                 metadata["sizeBytes"] = apk.stat().st_size
                 metadata["sha256"] = downloader.state["prefix_sha256"]
                 return metadata

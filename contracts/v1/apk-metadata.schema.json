@@ -11,7 +11,33 @@
     "versionName": { "type": ["string", "null"] },
     "versionCode": { "type": ["string", "null"], "pattern": "^[0-9]+$" },
     "sizeBytes": { "type": "integer", "minimum": 1 },
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "engine_profile": {
+      "type": "object",
+      "properties": {
+        "engine": { "enum": ["cocos", "unity", "unreal", null] },
+        "candidates": {
+          "type": "array",
+          "items": { "enum": ["cocos", "unity", "unreal"] },
+          "maxItems": 3,
+          "uniqueItems": true
+        },
+        "abis": {
+          "type": "array",
+          "items": { "enum": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64", "riscv64"] },
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "markers": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "maxItems": 45,
+          "uniqueItems": true
+        }
+      },
+      "required": ["engine", "candidates", "abis", "markers"],
+      "additionalProperties": false
+    }
   },
   "required": ["apkName", "packageName", "versionName", "versionCode", "sizeBytes", "sha256"],
   "additionalProperties": false

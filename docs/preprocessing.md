@@ -21,6 +21,11 @@ and a `next_before` cursor for `artifacts --before`. Catalog-bound runs inherit 
 through the explicit artifact reference. Isolation excludes the artifact from future run creation.
 Existing executions retain their recorded binding.
 
+New preprocessing results include an engine inventory derived from named native libraries in the
+APK archive. It records ABI coverage, engine candidates, and the supporting archive entries.
+A missing engine value indicates absent or conflicting markers. This inventory identifies
+analysis candidates. Device acceptance is required for any probe capability.
+
 ## Factory feedback
 
 When a catalog-bound preparation or game execution fails, its execution report includes factual
