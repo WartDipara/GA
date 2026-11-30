@@ -9,10 +9,14 @@ import { Host } from '../kernel/host.js';
 import { requireDiskSpace } from '../utilities/disk.js';
 import { integer, uid, type Fields } from '../utilities/values.js';
 import { within } from '../utilities/files.js';
+import { actionReserveMs } from '../workflow/deadline.js';
 import type { Execution } from '../workflow/execution.js';
 import { ProgressStore } from './progress.js';
 import type { Action, Facts, Observation, Pending, RuntimeObservation } from './types.js';
 import { Diagnostics } from './diagnostics.js';
+
+const observationPollMs = 1000;
+const defaultObservationRecoverySeconds = 30;
 
 export class Runtime {
   readonly store;
@@ -119,9 +123,18 @@ export class Runtime {
   }
 
   async observe(): Promise<Observation> {
-    for (let attempt = 0; ; attempt += 1) {
+    const settings = object(object(this.manifest['application'])['gameplay']);
+    const recoverySeconds = integer(settings['observation_recovery_seconds'] ?? defaultObservationRecoverySeconds);
+    if (recoverySeconds < 0 || recoverySeconds * 1000 > 2 ** 31 - 1)
+      throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Invalid observation recovery time');
+    let recoveryEnd: number | null = null;
+    let lastFailure: FrameworkError | null = null;
+    for (;;) {
+      await this.admit();
+      const recoveryTimeout = recoveryEnd === null
+        ? 0 : Math.floor(this.observationRecoveryRemaining(recoveryEnd) / 1000);
+      if (recoveryTimeout < 1 && lastFailure) throw lastFailure;
       try {
-        await this.admit();
         const reference = `artifacts/${uid('observation')}`;
         const request = {
           session: this.session,
@@ -133,7 +146,7 @@ export class Runtime {
         };
         const result = decode(
           'device-capture-result',
-          await this.call('device.capture', request, 0),
+          await this.call('device.capture', request, recoveryTimeout),
         );
         confirmSession(this.session, result.session);
         if (result.screenshot.file_name !== 'screen.png')
@@ -158,14 +171,27 @@ export class Runtime {
         this.record('gameplay.observation', observation);
         return observation;
       } catch (error) {
-        if (!(error instanceof FrameworkError) || attempt === 2) throw error;
+        if (!(error instanceof FrameworkError)) throw error;
+        this.check();
+        // A timed-out recheck still leaves the original safety or observation failure unresolved.
+        if (error.code === ErrorCode.TIMEOUT && lastFailure) throw lastFailure;
         const transientPrivacy = error.code === ErrorCode.SCREEN_PRIVACY_UNVERIFIED && error.retryable;
         if (error.code !== ErrorCode.DEVICE_OBSERVATION_UNSTABLE && !transientPrivacy) throw error;
-        // Each rejected frame was discarded. A fresh read can recover after a transient overlay.
-        this.record('gameplay.observation.retry', { attempt: attempt + 1, reason: error.code });
-        await this.pause(1000);
+        lastFailure = error;
+        recoveryEnd ??= performance.now() + recoverySeconds * 1000;
+        const remaining = this.observationRecoveryRemaining(recoveryEnd);
+        if (remaining < observationPollMs * 2) throw error;
+        // Leave room for another capture as well as the poll delay.
+        this.record('gameplay.observation.retry', { reason: error.code, remaining_ms: Math.floor(remaining) });
+        await this.pause(observationPollMs);
       }
     }
+  }
+
+  private observationRecoveryRemaining(end: number): number {
+    const taskRemaining = this.execution.deadline.remaining();
+    const available = taskRemaining === null ? Infinity : taskRemaining - actionReserveMs;
+    return Math.max(0, Math.min(end - performance.now(), available));
   }
 
   async observeRuntime(): Promise<RuntimeObservation> {

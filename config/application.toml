@@ -44,6 +44,8 @@ reasoning_effort = "medium"
 max_turns = 0
 no_progress_rounds = 24
 no_progress_seconds = 900
+# Time for fresh observations after a transient capture error. Zero disables recovery.
+observation_recovery_seconds = 30
 # Kernel-owned recovery rounds per exploration target; counts survive resume.
 supervisor_recovery_rounds = 2
 evidence_budget_bytes = 4294967296

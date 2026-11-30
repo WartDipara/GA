@@ -200,8 +200,9 @@ Keys use native pixels and durations in milliseconds. The supported forms are `b
 native input control. Other gestures cannot cross a mask.
 
 The pipeline runs without per-frame approvals. An unrecognized frame is discarded immediately
-and recorded. The kernel can take up to two fresh readings within the deadline to let a transient
-overlay pass. A missing policy or persistent mismatch blocks the affected APK with the last
+and recorded. After a transient error, fresh captures fit within `observation_recovery_seconds`
+(30 seconds by default) and the remaining task time before its closing reserve. A missing
+policy or persistent mismatch blocks the affected APK with the last
 checkpoint and unresolved action ID. Other APKs on their own instances continue automatically.
 The final workflow remains blocked while any APK lacks required evidence.
 
