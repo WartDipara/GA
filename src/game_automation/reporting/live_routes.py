@@ -6,7 +6,7 @@ from http import HTTPStatus
 from game_automation.errors import ErrorCode, FrameworkError
 
 from .execution import SETTLED_STATUSES
-from .live_files import retained_file
+from .live_files import RETAINED_REPORTS, retained_file
 from .live_reports import LiveReports
 from .live_responses import HTML, JSON, Redirect, Response
 
@@ -21,6 +21,8 @@ DETAILED_REPORTS = {
     "reports/session.json",
 }
 RETAINED_DOCUMENTS = {"reports/context.html", "reports/exploration.html"}
+EVIDENCE_PREVIEW = "reports/evidence.html"
+DETAILED_PREVIEWS = DETAILED_REPORTS & RETAINED_REPORTS
 
 
 class LiveRoutes:
@@ -77,12 +79,14 @@ class LiveRoutes:
         if not separator or run["task_id"] != task_id:
             raise FrameworkError(ErrorCode.NOT_FOUND)
         # Keep detailed reports behind settlement. While a run is active, the viewer has live data.
-        if relative in DETAILED_REPORTS and run["status"] not in SETTLED_STATUSES:
-            if relative.endswith(".html"):
-                return Redirect(f"{prefix}/#run={run_id}")
-            return Response(
-                "Detailed report awaits execution settlement", "text/plain", HTTPStatus.CONFLICT
-            )
+        if run["status"] not in SETTLED_STATUSES:
+            if relative in DETAILED_REPORTS:
+                if relative.endswith(".html"):
+                    return Redirect(f"{prefix}/#run={run_id}")
+                return self._awaiting_settlement()
+            # A preview of a retained report should wait for the same checkpoint as its direct URL.
+            if relative == EVIDENCE_PREVIEW and query.get("ref", [""])[0] in DETAILED_PREVIEWS:
+                return self._awaiting_settlement()
         return self._execution(task_id, run_id, relative, path, query)
 
     def _execution(self, task_id, run_id, relative, path, query):
@@ -93,7 +97,7 @@ class LiveRoutes:
             return self._document(reports.execution(run_id), path)
         if relative == "reports/index.json":
             return Response(reports.execution_json(run_id), JSON)
-        if relative == "reports/evidence.html":
+        if relative == EVIDENCE_PREVIEW:
             reference = query.get("ref", [""])[0]
             return self._document(reports.evidence(run_id, reference), path)
         if relative == "reports/trace.html":
@@ -124,6 +128,12 @@ class LiveRoutes:
 
     def _document(self, document, path):
         return Response(self.reports.document(document, path), HTML)
+
+    @staticmethod
+    def _awaiting_settlement():
+        return Response(
+            "Detailed report awaits execution settlement", "text/plain", HTTPStatus.CONFLICT
+        )
 
     @staticmethod
     def _revision(content):

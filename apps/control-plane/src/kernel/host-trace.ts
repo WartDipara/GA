@@ -40,12 +40,16 @@ export class HostTrace {
   }
 
   pluginEvent(kind: string, fields: Fields, eventId: unknown, ids: TraceIds): void {
-    if (kind === eventKind.Session) {
-      const session = { run_id: this.runId, role: fields['role'], thread_id: fields['thread_id'] };
-      this.store.command('save_session', session);
-    }
     try {
-      this.store.event(this.runId, kind, fields, { ...ids, event_id: optionalText(eventId) });
+      // A resumed agent uses this session pointer, so only move it if its source event lands too.
+      this.store.database.transaction(() => {
+        if (kind === eventKind.Session) {
+          const session = { run_id: this.runId, role: fields['role'], thread_id: fields['thread_id'] };
+          this.store.command('save_session', session);
+        }
+        const eventIds = { ...ids, event_id: optionalText(eventId) };
+        this.store.event(this.runId, kind, fields, eventIds);
+      });
     } catch (error) {
       this.failure ??= frameworkError(error);
       throw error;
