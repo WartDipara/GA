@@ -10,7 +10,7 @@ import type { Store } from './store.js';
 export class ArtifactCatalog {
   constructor(private readonly store: Store) {}
 
-  publish(runId: string) {
+  publish(runId: string, issueId: string | null) {
     const store = this.store;
     const task = store.input(runId);
     if (store.run(runId)['status'] !== 'succeeded' || task['kind'] !== 'gameplay' ||
@@ -35,7 +35,24 @@ export class ArtifactCatalog {
       throw new FrameworkError(ErrorCode.LOCAL_APK_CHANGED);
     const artifactId = `artifact_${runId}`;
     const previous = store.eventRecords.artifact(artifactId);
-    if (previous) return decode('published-artifact', previous);
+    if (previous) {
+      const artifact = decode('published-artifact', previous);
+      if ((artifact.rework_issue ?? null) !== issueId)
+        throw new FrameworkError(ErrorCode.INVALID_STATE, 'Publication provenance is immutable');
+      return artifact;
+    }
+    if (issueId) {
+      const issue = store.eventRecords.byId(issueId);
+      const raw: unknown = issue ? JSON.parse(issue.data) : null;
+      const returned = decode('trace', raw);
+      if (returned.kind !== 'artifact.issue.returned' ||
+          returned.task_id !== store.run(runId)['task_id'])
+        throw new FrameworkError(ErrorCode.INVALID_STATE, 'Reference is not a returned issue');
+      const original = decode('published-artifact',
+        store.eventRecords.artifact(text(returned.payload['artifact_id'])));
+      if (original.package_name !== metadata.packageName || original.sha256 === metadata.sha256)
+        throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Rework requires a new build of the affected package');
+    }
     const directory = `artifacts/catalog/${artifactId}`;
     const manifestRef = `${directory}/manifest.json`;
     const manifest = decode('published-artifact', {
@@ -44,10 +61,13 @@ export class ArtifactCatalog {
       apk_index: apkIndex, apk_ref: apkRef, manifest_ref: manifestRef, package_name: metadata.packageName,
       sha256: metadata.sha256, instance_index: task['instance_index'],
       instance_id: task['instance_id'], scenario: 'activate-game',
+      ...(issueId ? { rework_issue: issueId } : {}),
     });
     atomicText(within(store.runDirectory(runId), `${directory}/.version`), `${manifest.revision}\n`);
     store.artifact(runId, manifestRef, manifest);
     store.event(runId, ArtifactEvent.Published, { ...manifest }, { event_id: artifactId });
+    if (issueId)
+      store.event(runId, 'artifact.issue.reworked', { issue_id: issueId, artifact_id: artifactId });
     return manifest;
   }
 
@@ -66,6 +86,17 @@ export class ArtifactCatalog {
       return decode('published-artifact', object(value)['payload']);
     });
     const result = { artifacts, revision, next_before: rows.length > 50 ? page.at(-1)?.seq : null };
+    return result;
+  }
+
+  issues(before: number | null) {
+    const rows = this.store.eventRecords.factoryIssues(before, 51);
+    const page = rows.slice(0, 50);
+    const issues = page.map((row) => {
+      const raw: unknown = JSON.parse(row.data);
+      return decode('trace', raw);
+    });
+    const result = { issues, next_before: rows.length > 50 ? page.at(-1)?.seq : null };
     return result;
   }
 

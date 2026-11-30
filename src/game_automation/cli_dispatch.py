@@ -34,6 +34,7 @@ COMMANDS = {
     "prepare-device": Command(workflow.prepare_device),
     "factory-publish": Command(workflow.publish_artifact, print_result=True),
     "artifacts": Command(workflow.list_artifacts, print_result=True),
+    "factory-issues": Command(workflow.factory_issues, print_result=True),
     "factory-isolate": Command(workflow.isolate_artifact, print_result=True),
     "workflow": Command(workflow.workflow),
     "preprocess": Command(workflow.preprocess),

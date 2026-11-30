@@ -79,8 +79,11 @@ class Store:
         if self.writer is not None:
             self.writer.close()
 
-    def publish_artifact(self, run_id):
-        return self._write("artifact_publish", run_id=run_id)
+    def publish_artifact(self, run_id, issue_id=None):
+        request = {"run_id": run_id}
+        if issue_id is not None:
+            request["issue_id"] = issue_id
+        return self._write("artifact_publish", **request)
 
     def list_artifacts(self, target=None, before=None):
         filters = {}
@@ -92,6 +95,10 @@ class Store:
 
     def available_artifact(self, artifact_id):
         return self._write("artifact_lookup", artifact_id=artifact_id)
+
+    def factory_issues(self, before=None):
+        filters = {} if before is None else {"before": before}
+        return self._write("artifact_issues", **filters)
 
     def isolate_artifact(self, artifact_id, reason):
         self._write("artifact_isolate", artifact_id=artifact_id, reason=reason)

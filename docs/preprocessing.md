@@ -21,6 +21,22 @@ and a `next_before` cursor for `artifacts --before`. Catalog-bound runs inherit 
 through the explicit artifact reference. Isolation excludes the artifact from future run creation.
 Existing executions retain their recorded binding.
 
+## Factory feedback
+
+When a catalog-bound preparation or game execution fails, its execution report includes factual
+failure evidence and the Evidence Judge's disposition when review completes within the deadline.
+An unavailable review leaves the recorded execution result intact. A return requires a cited
+package validation or installation rejection event.
+
+```powershell
+uv run --locked game-auto factory-issues
+uv run --locked game-auto factory-publish <replacement_activation_run> --issue <issue_id>
+```
+
+A replacement must be a different accepted build of the affected package within the same task.
+Its manifest and subsequent test bindings refer to the original issue. Publishing never starts
+a retest automatically.
+
 Preprocessing reads a JSON list, downloads each APK, and prepares compact metadata for device
 preparation. Its output is an APK workspace and metadata. Live downloads and APK-tool behavior
 are verified by recorded preprocessing executions.

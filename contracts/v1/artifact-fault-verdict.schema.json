@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://game-automation.local/contracts/v1/artifact-fault-verdict",
+  "type": "object",
+  "properties": {
+    "classification": {
+      "enum": ["packaging_or_probe", "game_defect", "automation_failure", "environment", "unattributed"]
+    },
+    "disposition": { "enum": ["return_to_factory", "close_in_game_testing"] },
+    "evidence_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+      "minItems": 1,
+      "maxItems": 12
+    },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "next_step": { "type": "string", "minLength": 1, "maxLength": 500 }
+  },
+  "required": ["classification", "disposition", "evidence_refs", "reason", "next_step"],
+  "additionalProperties": false
+}

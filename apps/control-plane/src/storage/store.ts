@@ -28,7 +28,7 @@ import {
 } from './tables.js';
 import { elementVerification } from '../exploration/verification.js';
 import { atomicJson, within } from '../utilities/files.js';
-import { canonical, optionalText, parsed, strings, uid, type Fields } from '../utilities/values.js';
+import { canonical, integer, optionalText, parsed, strings, uid, type Fields } from '../utilities/values.js';
 import { redact } from '../utilities/redaction.js';
 
 export type { TraceIds } from './trace-writer.js';
@@ -355,8 +355,11 @@ export class Store {
     if (source && this.run(text(source))['task_id'] !== taskId)
       throw new FrameworkError(ErrorCode.INVALID_STATE, 'Execution source belongs to another task');
     const runId = this.runState.create(taskId, spec, params['mode'], subject(spec));
-    if (typeof spec['artifact_id'] === 'string')
-      this.event(runId, 'artifact.bound', { artifact_id: spec['artifact_id'] });
+    if (typeof spec['artifact_id'] === 'string') {
+      const artifact = this.artifacts.available(spec['artifact_id']);
+      const binding = { artifact_id: artifact.artifact_id, rework_issue: artifact.rework_issue ?? null };
+      this.event(runId, 'artifact.bound', binding);
+    }
     this.writeTask(taskId);
     return runId;
   }
@@ -378,8 +381,11 @@ export class Store {
     }
     if (method === 'artifact_list') return this.artifacts.list(params);
     if (method === 'artifact_lookup') return this.artifacts.available(text(params['artifact_id']));
+    if (method === 'artifact_issues')
+      return this.artifacts.issues(params['before'] === undefined ? null : integer(params['before']));
     return this.database.transaction(() => {
-      if (method === 'artifact_publish') return this.artifacts.publish(text(params['run_id']));
+      if (method === 'artifact_publish')
+        return this.artifacts.publish(text(params['run_id']), optionalText(params['issue_id']));
       if (method === 'artifact_isolate') {
         this.artifacts.isolate(text(params['artifact_id']), text(params['reason']));
         return null;

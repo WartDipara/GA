@@ -66,9 +66,12 @@ def parser():
     device.add_argument("--instance", type=int, required=True, help="Dedicated MuMu instance index")
     publish = commands.add_parser("factory-publish", help="Publish a device-accepted APK")
     publish.add_argument("acceptance_run", help="Successful activate-game run")
+    publish.add_argument("--issue", help="Returned issue resolved by this replacement")
     catalog = commands.add_parser("artifacts", help="List available factory artifacts")
     catalog.add_argument("--package", help="Exact Android package name")
     catalog.add_argument("--before", type=int, help="Cursor from the preceding page")
+    issues = commands.add_parser("factory-issues", help="List failures returned to the factory")
+    issues.add_argument("--before", type=int, help="Cursor from the preceding page")
     isolate = commands.add_parser(
         "factory-isolate", help="Exclude a published artifact from selection"
     )

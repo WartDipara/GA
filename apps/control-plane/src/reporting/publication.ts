@@ -7,6 +7,7 @@ import { atomicJson, atomicText, within } from '../utilities/files.js';
 import { uid, type Fields } from '../utilities/values.js';
 import type { Execution } from '../workflow/execution.js';
 import { settledStatuses } from '../workflow/state-policy.js';
+import { artifactFailureEvent } from '../gameplay/artifact-failure.js';
 
 function outcome(execution: Execution, runId: string, snapshot: Fields): void {
   const store = execution.store;
@@ -25,6 +26,7 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
     ],
   });
   const closing = lifecycle.filter((event) => event.payload['operation'] === 'close').at(-1);
+  const fault = store.events(runId, { kinds: Object.values(artifactFailureEvent), limit: 20 });
   const report = {
     run_id: runId,
     task_id: run['task_id'],
@@ -43,6 +45,7 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
       scope: 'Package-scoped lifecycle; emulator remains running',
     },
     reason: states.at(-1)?.payload['reason'] ?? null,
+    factory_feedback: fault,
     recent_call_failures: store.events(runId, {
       kinds: ['call.failed', 'call.incomplete'],
       limit: 20,

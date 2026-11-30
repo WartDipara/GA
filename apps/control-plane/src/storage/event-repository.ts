@@ -111,6 +111,13 @@ export class EventRepository {
     return { rows, revision };
   }
 
+  factoryIssues(before: number | null, limit: number) {
+    return this.db.select(evidence).from(events).where(and(
+      eq(events.kind, 'artifact.issue.returned'),
+      before === null ? undefined : lt(events.seq, before),
+    )).orderBy(desc(events.seq)).limit(limit).all();
+  }
+
   append(event: typeof events.$inferInsert): void {
     this.db.insert(events).values(event).run();
   }

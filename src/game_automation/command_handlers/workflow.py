@@ -117,11 +117,15 @@ def prepare_device(store, args):
 
 
 def publish_artifact(store, args):
-    return store.publish_artifact(args.acceptance_run)
+    return store.publish_artifact(args.acceptance_run, args.issue)
 
 
 def list_artifacts(store, args):
     return store.list_artifacts(args.package, args.before)
+
+
+def factory_issues(store, args):
+    return store.factory_issues(args.before)
 
 
 def isolate_artifact(store, args):

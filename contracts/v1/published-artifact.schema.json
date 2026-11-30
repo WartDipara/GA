@@ -11,6 +11,7 @@
     "apk_index": { "type": "integer", "minimum": 0 },
     "apk_ref": { "type": "string", "minLength": 1 },
     "manifest_ref": { "type": "string", "minLength": 1 },
+    "rework_issue": { "type": "string", "minLength": 1 },
     "package_name": { "type": "string", "minLength": 1 },
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "instance_index": { "type": "integer", "minimum": 0 },

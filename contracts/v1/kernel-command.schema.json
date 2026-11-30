@@ -6,10 +6,26 @@
     {
       "type": "object",
       "properties": {
+        "method": { "const": "artifact_issues" },
+        "input": {
+          "type": "object",
+          "properties": { "before": { "type": "integer", "minimum": 1 } },
+          "additionalProperties": false
+        }
+      },
+      "required": ["method", "input"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
         "method": { "const": "artifact_publish" },
         "input": {
           "type": "object",
-          "properties": { "run_id": { "type": "string", "minLength": 1 } },
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "issue_id": { "type": "string", "minLength": 1 }
+          },
           "required": ["run_id"],
           "additionalProperties": false
         }
