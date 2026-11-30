@@ -1,4 +1,5 @@
 import type { Catalog, Edge, Element, Page, Record } from './catalog.js';
+import type { CatalogDirectory } from './catalog-directory.js';
 
 export interface Destination {
   element: Element;
@@ -6,7 +7,9 @@ export interface Destination {
   navigating: boolean;
 }
 
-export function destination(catalog: Catalog): Destination | null {
+type FrontierView = Pick<CatalogDirectory, 'key' | 'runtime' | 'session' | 'elements' | 'outgoing' | 'get'>;
+
+export function destination(catalog: FrontierView): Destination | null {
   const session = catalog.session();
   const current = session?.data.page_id;
   if (!current) return null;

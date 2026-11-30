@@ -25,6 +25,13 @@ apps/control-plane/src/
     action-ledger.ts            Device intent, dispatch and outcome transitions
     trace-writer.ts             Durable trace, execution segments and artifacts
   workflow/                     Batch scheduler, lifecycle and recovery
+  exploration/
+    catalog.ts                  Stable entry point for the exploration directory
+    catalog-directory.ts        Identity-scoped catalog reads and writes
+    catalog-neighborhood.ts     Bounded page previews and verified one-hop edges
+    catalog-context.ts          Bounded planning context from retained evidence
+    inventory-ingest.ts         Page, element and locator updates from one observation
+    catalog-actions.ts          Action association, outcome projection and proof reconciliation
   gameplay/
     perception.ts               Observation sampling and low-cost visual facts
     routine.ts                  Shared routine execution, reconciliation and step settlement
@@ -94,6 +101,11 @@ ledger transition before the plugin receives an acknowledgement. The retry polic
 non-mutating capabilities declared safe to retry. The previous plugin process is drained before
 another attempt starts. Run transitions and their report requests share a transaction, as do
 action transitions and their trace events.
+
+Exploration sends page and element updates through the existing storage command. Reconciliation
+commits each repair with its trace before yielding. The neighborhood cache serves committed page
+snapshots, and transaction reads go straight to the repository so rolled-back data stays out of
+the cache.
 
 Report rendering is separate from event collection and device authority. Source templates, CSS and
 JavaScript stay together under `reporting/web/`; exported HTML lives under the selected execution's
