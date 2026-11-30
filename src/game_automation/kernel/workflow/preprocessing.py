@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from game_automation.contracts import validate
 from game_automation.errors import ErrorCode, FrameworkError
+from game_automation.prompting.resources import read_manifest
 from game_automation.utilities.files import within
 from game_automation.utilities.values import digest, uid
 
@@ -36,6 +37,30 @@ def read_batch(source_file, contracts):
         source_ids.append(digest(url.encode("utf-8")))
     submission = {"kind": "apk_batch", "source_ids": source_ids}
     return submission
+
+
+def ready_apk(store, source_run, index):
+    """Read a prepared APK checkpoint for a downstream consumer.
+
+    Both the manifest and the APK must be present before another workflow can use the item.
+    """
+    if store.run(source_run)["mode"] != "preprocessing":
+        raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
+    items = [item for item in preprocessing_status(store, source_run) if item["index"] == index]
+    if len(items) != 1 or items[0]["status"] != "ready":
+        raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
+    item = items[0]
+    if (
+        not (store.run_dir(source_run) / "manifest.json").is_file()
+        or not store.artifact_path(source_run, item["apk_ref"]).is_file()
+    ):
+        raise FrameworkError(
+            ErrorCode.DEVICE_APK_REQUIRED,
+            "Prepared APK evidence is incomplete. Preprocess the source again.",
+        )
+    read_manifest(store, source_run)
+    validate(store.root / "contracts/v1", "apk-metadata", item["metadata"])
+    return item
 
 
 def preprocessing_status(store, run_id):

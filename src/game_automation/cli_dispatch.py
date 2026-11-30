@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from game_automation.cli_output import print_json
-from game_automation.command_handlers import observability, reports, workflow
+from game_automation.command_handlers import native, observability, reports, workflow
 from game_automation.errors import ErrorCode, FrameworkError
 from game_automation.storage.store import Store
 
@@ -33,6 +33,7 @@ COMMANDS = {
     "observe": Command(workflow.observe),
     "prepare-device": Command(workflow.prepare_device),
     "factory-publish": Command(workflow.publish_artifact, print_result=True),
+    "factory-inspect-native": Command(native.prepare_input, print_result=True),
     "artifacts": Command(workflow.list_artifacts, print_result=True),
     "factory-issues": Command(workflow.factory_issues, print_result=True),
     "factory-isolate": Command(workflow.isolate_artifact, print_result=True),

@@ -183,6 +183,7 @@ class ErrorCode(StrEnum):
     INVALID_ADB_OUTPUT = ("INVALID_ADB_OUTPUT", "Invalid ADB output")
     INVALID_ANDROID_PACKAGE = ("INVALID_ANDROID_PACKAGE", "Invalid Android package identifier")
     INVALID_APK = ("INVALID_APK", "APK archive or entry checksums are invalid")
+    INVALID_NATIVE_LIBRARY = ("INVALID_NATIVE_LIBRARY", "APK native library is invalid")
     INVALID_APK_URL = ("INVALID_APK_URL", "APK URLs must be HTTP(S) without userinfo or fragments")
     INVALID_CONTRACT = ("INVALID_CONTRACT", "Payload does not match its contract")
     INVALID_DOWNLOAD_WORKERS = (

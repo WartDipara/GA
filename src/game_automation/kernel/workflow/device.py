@@ -1,15 +1,13 @@
 import asyncio
-import hashlib
 import os
 import zipfile
 
-from game_automation.contracts import validate
 from game_automation.errors import ErrorCode, FrameworkError
-from game_automation.prompting.resources import read_manifest
 from game_automation.utilities.files import within
 from game_automation.utilities.values import uid
 
-from .preprocessing import preprocessing_status
+from .apk_identity import verify_apk_identity
+from .preprocessing import ready_apk
 
 
 def device_session_request(instance_index, command_timeout_seconds):
@@ -22,27 +20,6 @@ def device_session_request(instance_index, command_timeout_seconds):
         "command_timeout_seconds": command_timeout_seconds,
     }
     return request
-
-
-def ready_apk(store, source_run, index):
-    if store.run(source_run)["mode"] != "preprocessing":
-        raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    items = [item for item in preprocessing_status(store, source_run) if item["index"] == index]
-    if len(items) != 1 or items[0]["status"] != "ready":
-        raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    item = items[0]
-    if (
-        not (store.run_dir(source_run) / "manifest.json").is_file()
-        or not within(store.run_dir(source_run), item["apk_ref"]).is_file()
-    ):
-        raise FrameworkError(
-            ErrorCode.DEVICE_APK_REQUIRED,
-            "Prepared APK evidence is incomplete; preprocess the source again",
-        )
-    read_manifest(store, source_run)
-    # Historical output is data for the new consumer, not an execution of the old runtime.
-    validate(store.root / "contracts/v1", "apk-metadata", item["metadata"])
-    return item
 
 
 def preparation_task(store, source_run, index, instance_index, adopt_existing=False):
@@ -135,15 +112,13 @@ async def observe_device(store, run_id, host, manifest, task):
 
 
 def installation_budget(path, metadata, reserve_bytes):
-    if not path.is_file() or path.stat().st_size != metadata["sizeBytes"]:
-        raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED)
-    with path.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    if actual != metadata["sha256"]:
-        raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED)
     try:
-        with zipfile.ZipFile(path) as archive:
-            expanded_bytes = sum(entry.file_size for entry in archive.infolist())
+        with path.open("rb") as stream:
+            verify_apk_identity(stream, metadata)
+            with zipfile.ZipFile(stream) as archive:
+                expanded_bytes = sum(entry.file_size for entry in archive.infolist())
+    except (FileNotFoundError, IsADirectoryError) as exc:
+        raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED) from exc
     except (OSError, zipfile.BadZipFile) as exc:
         raise FrameworkError(ErrorCode.INVALID_APK) from exc
     required = metadata["sizeBytes"] + 2 * expanded_bytes + reserve_bytes

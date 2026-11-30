@@ -74,6 +74,12 @@ the accepted plan by reference. A reusable analysis record is keyed by library i
 adapter and analyzer revisions, and the requested observation. An engine label or app version
 alone cannot authorize reuse of an observation point.
 
+Run `game-auto factory-inspect-native --from-run RUN_ID --apk-index 0 --abi ABI --library LIBRARY`
+to prepare a single library offline. The command verifies the APK against its preprocessing
+checkpoint, checks the selected archive member and its ELF architecture, and writes the library
+to the source execution workspace. The returned input ID, relative file reference, and library
+digest identify the exact binary for analysis. This record establishes binary identity only.
+
 The agent can choose a candidate and explain its reasoning. The validator, builder, device gate,
 and publisher retain their own decision authority. Even a statically valid inline hook can fail at
 runtime or report the wrong business event. Only consider it when a more stable observation
