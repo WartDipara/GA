@@ -59,9 +59,21 @@ def parser():
     device = commands.add_parser(
         "prepare-device", help="Install a ready APK in a dedicated instance"
     )
-    device.add_argument("--from-run", required=True, help="Preprocessing run ID")
-    device.add_argument("--apk-index", type=int, required=True, help="Zero-based APK list index")
+    device_source = device.add_mutually_exclusive_group(required=True)
+    device_source.add_argument("--from-run", help="Preprocessing run ID")
+    device_source.add_argument("--artifact-id", help="Published artifact ID")
+    device.add_argument("--apk-index", type=int, help="Zero-based APK list index for --from-run")
     device.add_argument("--instance", type=int, required=True, help="Dedicated MuMu instance index")
+    publish = commands.add_parser("factory-publish", help="Publish a device-accepted APK")
+    publish.add_argument("acceptance_run", help="Successful activate-game run")
+    catalog = commands.add_parser("artifacts", help="List available factory artifacts")
+    catalog.add_argument("--package", help="Exact Android package name")
+    catalog.add_argument("--before", type=int, help="Cursor from the preceding page")
+    isolate = commands.add_parser(
+        "factory-isolate", help="Exclude a published artifact from selection"
+    )
+    isolate.add_argument("artifact_id")
+    isolate.add_argument("--reason", required=True)
     release = commands.add_parser(
         "release-device", help="Release a settled reservation without deleting evidence or app data"
     )

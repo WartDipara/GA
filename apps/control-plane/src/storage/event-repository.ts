@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gt, inArray, lte, max } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, lte, max, notInArray } from 'drizzle-orm';
+import { object } from '@game-automation/contracts';
 import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite';
 import { jsonField } from './sqlite-expressions.js';
 import { events, runs } from './tables.js';
@@ -18,7 +19,14 @@ const paths = {
   outcomeRun: '$.payload.result.observation_run',
   operation: '$.payload.operation',
   apkHash: '$.payload.sha256',
+  artifact: '$.payload.artifact_id',
+  packageName: '$.payload.package_name',
 };
+
+export const ArtifactEvent = {
+  Published: 'artifact.published',
+  Isolated: 'artifact.isolated',
+} as const;
 
 type EventField = keyof typeof paths;
 
@@ -74,6 +82,33 @@ export class EventRepository {
 
   byId(id: string) {
     return this.db.select({ data: events.data }).from(events).where(eq(events.event_id, id)).get();
+  }
+
+  artifact(id: string) {
+    const row = this.db.select({ data: events.data }).from(events)
+      .where(and(eq(events.event_id, id), eq(events.kind, ArtifactEvent.Published))).get();
+    if (!row) return undefined;
+    const value: unknown = JSON.parse(row.data);
+    return object(value)['payload'];
+  }
+
+  artifactIsolated(id: string): boolean {
+    return Boolean(this.db.select({ seq: events.seq }).from(events)
+      .where(and(eq(events.kind, ArtifactEvent.Isolated), eq(eventField('artifact'), id))).get());
+  }
+
+  catalog(target: string | null, before: number | null, limit: number) {
+    const disabled = this.db.select({ id: eventField('artifact') }).from(events)
+      .where(eq(events.kind, ArtifactEvent.Isolated));
+    const rows = this.db.select(evidence).from(events).where(and(
+      eq(events.kind, ArtifactEvent.Published),
+      notInArray(events.event_id, disabled),
+      target === null ? undefined : eq(eventField('packageName'), target),
+      before === null ? undefined : lt(events.seq, before),
+    )).orderBy(desc(events.seq)).limit(limit).all();
+    const revision = this.db.select({ seq: max(events.seq) }).from(events)
+      .where(inArray(events.kind, Object.values(ArtifactEvent))).get()?.seq ?? 0;
+    return { rows, revision };
   }
 
   append(event: typeof events.$inferInsert): void {

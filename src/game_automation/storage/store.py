@@ -79,6 +79,23 @@ class Store:
         if self.writer is not None:
             self.writer.close()
 
+    def publish_artifact(self, run_id):
+        return self._write("artifact_publish", run_id=run_id)
+
+    def list_artifacts(self, target=None, before=None):
+        filters = {}
+        if target is not None:
+            filters["target"] = target
+        if before is not None:
+            filters["before"] = before
+        return self._write("artifact_list", **filters)
+
+    def available_artifact(self, artifact_id):
+        return self._write("artifact_lookup", artifact_id=artifact_id)
+
+    def isolate_artifact(self, artifact_id, reason):
+        self._write("artifact_isolate", artifact_id=artifact_id, reason=reason)
+
     def quiesce(self):
         """Caller owns execution.lock; drain previous calls before reconciling their evidence."""
         if self.writer is None:

@@ -3,6 +3,8 @@
 This document specifies the target design and implementation order. Features described here
 require implementation and acceptance evidence before they can be advertised as available.
 
+The initial catalog commands are documented in [APK preprocessing](preprocessing.md#artifact-catalog).
+
 ## Goals and scope
 
 - Run the package factory with the game testing workflow stopped. Its job ends when it publishes

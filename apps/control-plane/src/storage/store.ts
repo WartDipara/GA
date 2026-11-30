@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { decode, object, text, type ContractMap } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { ActionLedger } from './action-ledger.js';
+import { ArtifactCatalog } from './artifact-catalog.js';
 import { ActionRepository } from './action-repository.js';
 import { ExplorationRepository } from './exploration-repository.js';
 import { Database } from './database.js';
@@ -45,6 +46,7 @@ function subject(task: Fields): string {
 }
 
 export class Store {
+  private readonly artifacts = new ArtifactCatalog(this);
   private readonly trace: TraceWriter;
   private readonly ledger: ActionLedger;
   private readonly runState: RunState;
@@ -349,9 +351,12 @@ export class Store {
     const spec = params['spec'] == null ? this.task(taskId) : object(redact(params['spec']));
     this.task(taskId);
     const source = spec['prepared_run'] ?? spec['source_run'];
+    this.artifacts.bind(spec);
     if (source && this.run(text(source))['task_id'] !== taskId)
       throw new FrameworkError(ErrorCode.INVALID_STATE, 'Execution source belongs to another task');
     const runId = this.runState.create(taskId, spec, params['mode'], subject(spec));
+    if (typeof spec['artifact_id'] === 'string')
+      this.event(runId, 'artifact.bound', { artifact_id: spec['artifact_id'] });
     this.writeTask(taskId);
     return runId;
   }
@@ -371,7 +376,14 @@ export class Store {
       this.database.compact();
       return null;
     }
+    if (method === 'artifact_list') return this.artifacts.list(params);
+    if (method === 'artifact_lookup') return this.artifacts.available(text(params['artifact_id']));
     return this.database.transaction(() => {
+      if (method === 'artifact_publish') return this.artifacts.publish(text(params['run_id']));
+      if (method === 'artifact_isolate') {
+        this.artifacts.isolate(text(params['artifact_id']), text(params['reason']));
+        return null;
+      }
       if (method === 'submit') return this.submit(params);
       if (method === 'create_run') return this.createRun(params);
       if (method === 'delete_tasks') {
@@ -428,6 +440,7 @@ export class Store {
           return this.event(runId, 'task.supplement', { text: value });
         }
         case 'reserve_device':
+          this.artifacts.checkInstance(this.input(runId), text(params['instance_id']));
           this.deviceReservations.reserve(runId, params);
           break;
         case 'release_device':

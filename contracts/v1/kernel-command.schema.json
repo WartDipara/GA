@@ -6,6 +6,67 @@
     {
       "type": "object",
       "properties": {
+        "method": { "const": "artifact_publish" },
+        "input": {
+          "type": "object",
+          "properties": { "run_id": { "type": "string", "minLength": 1 } },
+          "required": ["run_id"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["method", "input"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "method": { "const": "artifact_list" },
+        "input": {
+          "type": "object",
+          "properties": {
+            "target": { "type": "string", "minLength": 1 },
+            "before": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["method", "input"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "method": { "const": "artifact_lookup" },
+        "input": {
+          "type": "object",
+          "properties": { "artifact_id": { "type": "string", "minLength": 1 } },
+          "required": ["artifact_id"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["method", "input"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "method": { "const": "artifact_isolate" },
+        "input": {
+          "type": "object",
+          "properties": {
+            "artifact_id": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+          },
+          "required": ["artifact_id", "reason"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["method", "input"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
         "method": {
           "const": "submit"
         },

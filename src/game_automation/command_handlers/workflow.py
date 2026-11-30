@@ -100,11 +100,34 @@ def observe(store, args):
 def prepare_device(store, args):
     if args.instance < 0:
         raise FrameworkError(ErrorCode.DEVICE_SELECTION_REQUIRED)
-    task = preparation_task(
-        store, args.from_run, args.apk_index, args.instance, args.adopt_existing
-    )
-    task_id = store.run(args.from_run)["task_id"]
+    source_run, apk_index = args.from_run, args.apk_index
+    if args.artifact_id:
+        if apk_index is not None:
+            raise FrameworkError(ErrorCode.INVALID_CONTRACT, "--apk-index requires --from-run")
+        artifact = store.available_artifact(args.artifact_id)
+        validate(store.root / "contracts/v1", "published-artifact", artifact)
+        source_run, apk_index = artifact["source_run"], artifact["apk_index"]
+    if apk_index is None:
+        raise FrameworkError(ErrorCode.INVALID_CONTRACT, "--apk-index is required with --from-run")
+    task = preparation_task(store, source_run, apk_index, args.instance, args.adopt_existing)
+    if args.artifact_id:
+        task["artifact_id"] = args.artifact_id
+    task_id = store.run(source_run)["task_id"]
     return start_execution(store, task_id, "device", task)
+
+
+def publish_artifact(store, args):
+    return store.publish_artifact(args.acceptance_run)
+
+
+def list_artifacts(store, args):
+    return store.list_artifacts(args.package, args.before)
+
+
+def isolate_artifact(store, args):
+    store.isolate_artifact(args.artifact_id, args.reason)
+    result = {"artifact_id": args.artifact_id, "available": False}
+    return result
 
 
 def workflow(store, args):

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://game-automation.local/contracts/v1/published-artifact",
+  "type": "object",
+  "properties": {
+    "artifact_id": { "type": "string", "pattern": "^artifact_[a-zA-Z0-9_-]+$" },
+    "revision": { "type": "string", "minLength": 1 },
+    "source_run": { "type": "string", "minLength": 1 },
+    "acceptance_run": { "type": "string", "minLength": 1 },
+    "acceptance_event": { "type": "string", "minLength": 1 },
+    "apk_index": { "type": "integer", "minimum": 0 },
+    "apk_ref": { "type": "string", "minLength": 1 },
+    "manifest_ref": { "type": "string", "minLength": 1 },
+    "package_name": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "instance_index": { "type": "integer", "minimum": 0 },
+    "instance_id": { "type": "string", "minLength": 1 },
+    "scenario": { "const": "activate-game" }
+  },
+  "required": [
+    "artifact_id", "revision", "source_run", "acceptance_run", "acceptance_event",
+    "apk_index", "apk_ref", "manifest_ref", "package_name", "sha256", "instance_index",
+    "instance_id", "scenario"
+  ],
+  "additionalProperties": false
+}

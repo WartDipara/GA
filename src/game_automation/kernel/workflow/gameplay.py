@@ -31,4 +31,7 @@ def gameplay_task(store, prepared_run, credential_profile, goal, actions=None, m
         "actions": actions or [],
         "max_turns": max_turns,
     }
+    artifact_id = store.run_task(prepared_run).get("artifact_id")
+    if artifact_id is not None:
+        task["artifact_id"] = artifact_id
     return task

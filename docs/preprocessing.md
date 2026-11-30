@@ -1,5 +1,26 @@
 # APK preprocessing
 
+## Artifact catalog
+
+The initial catalog publishes an APK from a successful `activate-game` execution with matching
+preprocessing metadata, installed APK identity, and foreground evidence. The current scope is
+foreground activation on the same verified MuMu instance. Gameplay and native probe acceptance
+are future increments.
+
+```powershell
+uv run --locked game-auto factory-publish <activation_run>
+uv run --locked game-auto artifacts --package <package_name>
+uv run --locked game-auto prepare-device --artifact-id <artifact_id> --instance <index> --adopt-existing
+uv run --locked game-auto play --prepared-run <device_run> --goal activate-game
+uv run --locked game-auto factory-isolate <artifact_id> --reason "<reason>"
+```
+
+Publication stores a manifest and `.version` under the acceptance execution and reuses the APK
+owned by its preprocessing run. Listing returns up to 50 available entries, a catalog revision,
+and a `next_before` cursor for `artifacts --before`. Catalog-bound runs inherit the source task
+through the explicit artifact reference. Isolation excludes the artifact from future run creation.
+Existing executions retain their recorded binding.
+
 Preprocessing reads a JSON list, downloads each APK, and prepares compact metadata for device
 preparation. Its output is an APK workspace and metadata. Live downloads and APK-tool behavior
 are verified by recorded preprocessing executions.

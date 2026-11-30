@@ -1,0 +1,101 @@
+import { statSync, existsSync } from 'node:fs';
+import { decode, object, text } from '@game-automation/contracts';
+import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
+import { atomicText, within } from '../utilities/files.js';
+import { integer, type Fields } from '../utilities/values.js';
+import { ArtifactEvent } from './event-repository.js';
+import type { Store } from './store.js';
+
+/** Publish only the startup scope proven by an existing device execution. */
+export class ArtifactCatalog {
+  constructor(private readonly store: Store) {}
+
+  publish(runId: string) {
+    const store = this.store;
+    const task = store.input(runId);
+    if (store.run(runId)['status'] !== 'succeeded' || task['kind'] !== 'gameplay' ||
+        task['goal'] !== 'activate-game')
+      throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED, 'A successful activation is required');
+    const sourceRun = text(task['source_run']);
+    const apkIndex = integer(task['apk_index']);
+    const metadata = decode('apk-metadata', task['metadata']);
+    const source = store.events(sourceRun, { kinds: ['preprocessing.apk.ready'] })
+      .findLast((event) => event.payload['index'] === apkIndex);
+    const installed = store.events(runId, { kinds: ['device.package.observed'], limit: 1 }).at(-1);
+    const acceptance = store.events(runId, {
+      kinds: ['gameplay.foreground.already_satisfied', 'gameplay.outcome'],
+    }).findLast((event) => event.kind === 'gameplay.foreground.already_satisfied' ||
+      (event.payload['source'] === 'device-runtime' && event.payload['status'] === 'verified'));
+    if (!source || !acceptance || installed?.payload['sha256'] !== metadata.sha256 ||
+        object(source.payload['metadata'])['sha256'] !== metadata.sha256)
+      throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED, 'Matching APK acceptance evidence is missing');
+    const apkRef = text(source.payload['apk_ref']);
+    const apk = within(store.runDirectory(sourceRun), apkRef);
+    if (!existsSync(apk) || statSync(apk).size !== metadata.sizeBytes)
+      throw new FrameworkError(ErrorCode.LOCAL_APK_CHANGED);
+    const artifactId = `artifact_${runId}`;
+    const previous = store.eventRecords.artifact(artifactId);
+    if (previous) return decode('published-artifact', previous);
+    const directory = `artifacts/catalog/${artifactId}`;
+    const manifestRef = `${directory}/manifest.json`;
+    const manifest = decode('published-artifact', {
+      artifact_id: artifactId, revision: runId, source_run: sourceRun,
+      acceptance_run: runId, acceptance_event: acceptance.event_id,
+      apk_index: apkIndex, apk_ref: apkRef, manifest_ref: manifestRef, package_name: metadata.packageName,
+      sha256: metadata.sha256, instance_index: task['instance_index'],
+      instance_id: task['instance_id'], scenario: 'activate-game',
+    });
+    atomicText(within(store.runDirectory(runId), `${directory}/.version`), `${manifest.revision}\n`);
+    store.artifact(runId, manifestRef, manifest);
+    store.event(runId, ArtifactEvent.Published, { ...manifest }, { event_id: artifactId });
+    return manifest;
+  }
+
+  isolate(id: string, reason: string): void {
+    const artifact = this.available(id);
+    this.store.event(artifact.acceptance_run, ArtifactEvent.Isolated, { artifact_id: id, reason });
+  }
+
+  list(params: Fields) {
+    const target = params['target'] === undefined ? null : text(params['target']);
+    const before = params['before'] === undefined ? null : integer(params['before']);
+    const { rows, revision } = this.store.eventRecords.catalog(target, before, 51);
+    const page = rows.slice(0, 50);
+    const artifacts = page.map((row) => {
+      const value: unknown = JSON.parse(row.data);
+      return decode('published-artifact', object(value)['payload']);
+    });
+    const result = { artifacts, revision, next_before: rows.length > 50 ? page.at(-1)?.seq : null };
+    return result;
+  }
+
+  available(id: string) {
+    const row = this.store.eventRecords.artifact(id);
+    if (!row || this.store.eventRecords.artifactIsolated(id))
+      throw new FrameworkError(ErrorCode.NOT_FOUND, 'Artifact is unavailable');
+    return decode('published-artifact', row);
+  }
+
+  bind(spec: Fields): void {
+    const preparedRun = spec['prepared_run'];
+    if (typeof preparedRun === 'string' &&
+        this.store.input(preparedRun)['artifact_id'] !== spec['artifact_id'])
+      throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Prepared artifact binding differs');
+    if (spec['artifact_id'] === undefined) return;
+    const artifact = this.available(text(spec['artifact_id']));
+    if (spec['source_run'] !== artifact.source_run || spec['apk_index'] !== artifact.apk_index ||
+        spec['instance_index'] !== artifact.instance_index ||
+        spec['target'] !== artifact.package_name || object(spec['metadata'])['sha256'] !== artifact.sha256 ||
+        (spec['kind'] !== 'device_preparation' &&
+          (spec['kind'] !== 'gameplay' || spec['goal'] !== artifact.scenario)))
+      throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Artifact scope does not match the run');
+  }
+
+  checkInstance(spec: Fields, instance: string): void {
+    if (spec['artifact_id'] === undefined) return;
+    const row = this.store.eventRecords.artifact(text(spec['artifact_id']));
+    const artifact = decode('published-artifact', row);
+    if (artifact.instance_id !== instance)
+      throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
+  }
+}
