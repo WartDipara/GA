@@ -9,7 +9,6 @@ from game_automation.prompting.resources import read_manifest
 from game_automation.utilities.files import within
 from game_automation.utilities.values import uid
 
-from .evidence import verify_image
 from .preprocessing import preprocessing_status
 
 
@@ -121,16 +120,14 @@ def confirm_session(expected, actual):
 async def observe_device(store, run_id, host, manifest, task):
     session = await device_session(store, run_id, host, manifest, task)
     workspace_ref = f"artifacts/{uid('observation')}"
-    request = {"session": session, "workspace": str(within(store.run_dir(run_id), workspace_ref))}
+    request = {
+        "session": session,
+        "workspace": str(within(store.run_dir(run_id), workspace_ref)),
+        "metadata_only": True,
+    }
     result = await host.call("device.observe", request, timeout=0)
     confirm_session(session, result["session"])
-    image = result["screenshot"]
-    display = result["display"]
-    if (image["width"], image["height"]) != (display["width"], display["height"]):
-        raise FrameworkError(ErrorCode.INVALID_SCREENSHOT)
-    verify_image(store.run_dir(run_id), workspace_ref, image)
     result["observation_id"] = uid("obs")
-    result["evidence_ref"] = image["evidence_ref"]
     result["session"].pop("adb_executable")
     result["session"].pop("manager_executable", None)
     host.record("device.observed", result)

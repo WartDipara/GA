@@ -120,21 +120,10 @@ uv run --locked game-auto observe --instance <index>
 ```
 
 MuMu can place applications on separate Android logical displays. The observer reads
-`mTopFocusedDisplayId`, finds that display's focused component, current dimensions, and rotation,
-then captures a screenshot. It reads window state again after capture. A changed display, component,
-rotation, or size rejects the observation, as do mismatched PNG dimensions. There is no guessed
-default display, cached coordinate system, or automatic capture retry.
-
-The current MuMu capture path uses its default `screencap -p` behavior, observed to follow the
-focused application. Dimension and state checks correlate the capture; they are not visual proof of
-window identity when windows have identical sizes. Logical display IDs are not passed as physical
-`screencap -d` IDs. Unsupported window-manager output blocks explicitly. Coordinates, input control,
-Windows window activation, ongoing orientation monitoring, and game launch remain later increments.
-
-Observations expose a unique observation ID, logical display ID, package, activity, dimensions,
-rotation in degrees, and locally verified screenshot reference. `device.observed`, package queries,
-capacity checks, action records, and all adapter commands appear in the offline trace. No model call
-or screenshot upload is involved.
+`mTopFocusedDisplayId` and records the focused component, dimensions and rotation for that display.
+Unsupported window-manager output blocks explicitly. `device.observed` and its adapter commands
+appear in the offline trace. To collect an image for a game, use its
+[reviewed gameplay capture](gameplay.md#review-screens-and-actions).
 
 If a previously verified installation is now absent, preparation records that fresh observation
 and creates a new installation intent under its normal authorization checks. The settled historical

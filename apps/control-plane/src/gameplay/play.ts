@@ -7,6 +7,7 @@ import { within } from '../utilities/files.js';
 import { type Fields } from '../utilities/values.js';
 import { previousClose } from '../storage/lifecycle.js';
 import type { Execution } from '../workflow/execution.js';
+import { isScreenSafetyError } from '../workflow/state-policy.js';
 import { Perception } from './perception.js';
 import { RoutineExecutor } from './routine.js';
 import { AgentDirectory } from './agent-directory.js';
@@ -15,7 +16,7 @@ import { readSettlement, settleAction } from './settlement.js';
 import { runTestWorkflow } from './test-workflow.js';
 import { ProgressStore } from './progress.js';
 import { confirmSession, Runtime } from './runtime.js';
-import type { Observation } from './types.js';
+import type { Observation, RuntimeObservation } from './types.js';
 
 function sameProcess(before: Observation['runtime'], after: Observation['runtime']): boolean {
   const first = before.main_process;
@@ -30,7 +31,7 @@ function sameProcess(before: Observation['runtime'], after: Observation['runtime
   );
 }
 
-async function reconcile(runtime: Runtime, observation: Observation): Promise<void> {
+async function reconcile(runtime: Runtime, observation: RuntimeObservation): Promise<void> {
   const progress = runtime.progress.data;
   const checkpoint = progress.pending;
   const awaitingProjection = checkpoint && readSettlement(runtime, checkpoint);
@@ -72,12 +73,12 @@ async function reconcile(runtime: Runtime, observation: Observation): Promise<vo
       });
       return;
     }
-    const imagePath = within(directory, intent.observation_path);
+    const imagePath = intent.observation_path ? within(directory, intent.observation_path) : null;
     const pending = checkpoint ?? {
       observation_id: 'interrupted-observation',
       action,
       expected_outcome: 'Reconcile interrupted action',
-      image_ref: relative(directory, imagePath).replaceAll('\\', '/'),
+      ...(imagePath ? { image_ref: relative(directory, imagePath).replaceAll('\\', '/') } : {}),
       run_id: priorRun,
     };
     if (pending.run_id !== priorRun || (pending.action_id && pending.action_id !== actionId))
@@ -122,55 +123,66 @@ async function reconcile(runtime: Runtime, observation: Observation): Promise<vo
   runtime.progress.save();
 }
 
+async function foreground(runtime: Runtime, goal: string): Promise<void> {
+  // Process and focus evidence can settle activation without reading the framebuffer.
+  const observation = await runtime.observeRuntime();
+  runtime.checkpoint(observation);
+  runtime.diagnostics.request();
+  await reconcile(runtime, observation);
+  if (observation.runtime.alive &&
+      observation.runtime.focused_display?.package_name === runtime.task['target']) {
+    runtime.record('gameplay.foreground.already_satisfied', {
+      goal, observation_id: observation.observation_id,
+    });
+    return;
+  }
+  runtime.begin(goal);
+  const action = decode('gameplay-action', {
+    type: goal === 'activate-game' && !observation.runtime.alive ? 'launch' : 'return',
+    x: 0,
+    y: 0,
+    end_x: 0,
+    end_y: 0,
+    duration_ms: 1,
+    bounds: null,
+    credential_field: null,
+  });
+  await runtime.perform(action, observation);
+  const pending = runtime.progress.data.pending;
+  if (!pending?.action_id) throw new FrameworkError(ErrorCode.INVALID_STATE);
+  const after = await runtime.observeRuntime();
+  const focused = after.runtime.focused_display;
+  const verified =
+    after.runtime.alive &&
+    focused?.package_name === runtime.task['target'] &&
+    (action.type !== 'return' || sameProcess(observation.runtime, after.runtime));
+  if (!verified) {
+    runtime.record('gameplay.outcome.unknown', {
+      action_id: pending.action_id, observation_id: after.observation_id,
+    });
+    throw new FrameworkError(ErrorCode.GAMEPLAY_BLOCKED);
+  }
+  const assessment: Assessment = {
+    status: 'verified',
+    reason: 'Target process verified in the foreground',
+    evidence_refs: [after.observation_id],
+    missing_evidence: [],
+  };
+  settleAction(runtime, pending, after, assessment, 'device-runtime', true);
+}
+
 async function playBound(runtime: Runtime, agents: AgentDirectory): Promise<void> {
-  let observation = await runtime.observe();
   const goal = text(runtime.task['goal']);
-  if (!runtime.progress.data.checkpoint || ['activate-game', 'return-to-game', 'routine', 'capture'].includes(goal))
+  if (goal === 'activate-game' || goal === 'return-to-game') {
+    await foreground(runtime, goal);
+    return;
+  }
+  let observation = await runtime.observe();
+  if (!runtime.progress.data.checkpoint || ['routine', 'capture'].includes(goal))
     runtime.checkpoint(observation);
   runtime.diagnostics.request();
   await reconcile(runtime, observation);
-  if (goal === 'activate-game' || goal === 'return-to-game') {
-    if (observation.runtime.alive &&
-        observation.runtime.focused_display?.package_name === runtime.task['target']) {
-      runtime.record('gameplay.foreground.already_satisfied', {
-        goal, observation_id: observation.observation_id,
-      });
-      return;
-    }
-    runtime.begin(goal);
-    const action = decode('gameplay-action', {
-      type: goal === 'activate-game' && !observation.runtime.alive ? 'launch' : 'return',
-      x: 0,
-      y: 0,
-      end_x: 0,
-      end_y: 0,
-      duration_ms: 1,
-      bounds: null,
-      credential_field: null,
-    });
-    await runtime.perform(action, observation);
-    const pending = runtime.progress.data.pending;
-    if (!pending?.action_id) throw new FrameworkError(ErrorCode.INVALID_STATE);
-    const after = await runtime.observe();
-    const focused = after.runtime.focused_display;
-    const verified =
-      after.runtime.alive &&
-      focused?.package_name === runtime.task['target'] &&
-      (action.type !== 'return' || sameProcess(observation.runtime, after.runtime));
-    if (!verified) {
-      runtime.record('gameplay.outcome.unknown', {
-        action_id: pending.action_id, observation_id: after.observation_id,
-      });
-      throw new FrameworkError(ErrorCode.GAMEPLAY_BLOCKED);
-    }
-    const assessment: Assessment = {
-      status: 'verified',
-      reason: 'Target process verified in the foreground',
-      evidence_refs: [after.observation_id],
-      missing_evidence: [],
-    };
-    settleAction(runtime, pending, after, assessment, 'device-runtime', true);
-  } else if (goal === 'routine') {
+  if (goal === 'routine') {
     const routine = decode('gameplay-routine', { steps: runtime.task['actions'] });
     await new RoutineExecutor(runtime).execute(observation, routine.steps);
   } else if (goal === 'capture') {
@@ -286,6 +298,16 @@ export async function play(
     await playBound(runtime, agents);
     runtime.finish();
   } catch (error) {
+    const failure = frameworkError(error);
+    if (isScreenSafetyError(failure.code)) {
+      const pending = progress.data.pending;
+      runtime.record('gameplay.safety.blocked', {
+        error: failure.details(),
+        pending_action_id: pending?.action_id ?? null,
+        checkpoint: progress.data.checkpoint?.observation_id ?? null,
+        resume_condition: 'Use a reviewed frame and an approved action. Resume with a new batch if the review changes.',
+      });
+    }
     runtime.finish(error);
     throw error;
   } finally {

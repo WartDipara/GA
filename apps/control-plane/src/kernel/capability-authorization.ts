@@ -5,6 +5,7 @@ import type { Store } from '../storage/store.js';
 import { canonical, type Fields } from '../utilities/values.js';
 import { Capability, capabilityContracts, type CallOptions, type CapabilityRegistry } from './capability-registry.js';
 import { LifecycleOperation, type DeviceLifecycle } from './device-lifecycle.js';
+import type { ScreenReview } from './screen-review.js';
 
 export const DeviceOperation = { Call: 'call', Install: 'install', Uninstall: 'uninstall', Perform: 'perform' } as const;
 const mutationByOperation = new Map<string, string>([
@@ -39,6 +40,7 @@ export class CapabilityAuthorization {
     private readonly runId: string,
     private readonly registry: CapabilityRegistry,
     private readonly lifecycle: DeviceLifecycle,
+    private readonly screenReview: ScreenReview,
     private readonly admitAction?: () => void,
   ) {}
 
@@ -47,6 +49,22 @@ export class CapabilityAuthorization {
       throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);
     const contract = capabilityContracts[capability];
     if (contract) decode(contract[0], input);
+    if (operation === DeviceOperation.Perform) {
+      const task = this.store.input(this.runId);
+      const request = decode('device-execute-request', input);
+      if (task['kind'] !== 'gameplay' || request.package_name !== task['target'] ||
+          canonical(request.sensitive_regions) !== canonical(this.screenReview.masks))
+        throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);
+      try {
+        this.screenReview.authorizeAction(request);
+      } catch (error) {
+        this.store.event(this.runId, 'gameplay.action.admission_denied', {
+          action_type: request.action.type, dispatched: false,
+          code: ErrorCode.DEVICE_ACTION_UNAPPROVED,
+        });
+        throw error;
+      }
+    }
     if (operation === DeviceOperation.Uninstall) {
       const task = this.store.input(this.runId);
       if (task['kind'] !== 'device_preparation' || task['adopt_existing'] === true ||
@@ -65,6 +83,14 @@ export class CapabilityAuthorization {
     if (options.ancestry.includes(capability) || options.ancestry.length >= maxDependencyDepth)
       throw new FrameworkError(ErrorCode.DEPENDENCY_CYCLE);
     const plugin = this.registry.resolve(capability);
+    if (capability === 'device.capture') {
+      const request = decode('device-capture-request', input);
+      const task = this.store.input(this.runId);
+      if (task['kind'] !== 'gameplay' || request.package_name !== task['target'] ||
+          canonical(request.sensitive_regions) !== canonical(this.screenReview.masks) ||
+          canonical(request.reviewed_frames ?? []) !== canonical([...this.screenReview.frames.keys()]))
+        throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);
+    }
     const mutating = plugin.mutating.includes(capability);
     if (mutations.has(capability) && !mutating)
       throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);

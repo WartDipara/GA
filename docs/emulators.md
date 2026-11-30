@@ -1,14 +1,13 @@
 # MuMu discovery
 
-The MuMu provider discovers existing instances, connects ADB, checks Android readiness and
-optionally captures screenshots. Instance creation, cloning, reboot,
+The MuMu provider discovers existing instances, connects ADB and checks Android readiness.
+Instance creation, cloning, reboot,
 general input control, and game exploration remain separate capabilities. Bound installation and
 focused-display capture are described in [device preparation](device-preparation.md).
 
 ```powershell
 uv run --locked game-auto emulators
-uv run --locked game-auto emulators --capture
-uv run --locked game-auto emulators --instance <index> --capture
+uv run --locked game-auto emulators --instance <index>
 ```
 
 Discovery runs through the kernel and the `emulator_mumu` process plugin. The command creates a
@@ -39,16 +38,12 @@ select an instance for future state-changing operations. Those operations must b
 instance and device session.
 
 `shell_uid` describes the current ADB shell identity. It does not establish whether root can be
-enabled. Discovery and screenshots do not require root or attempt to grant it.
+enabled. Discovery does not require root or attempt to grant it.
 
 ## Evidence and limits
 
-`--capture` saves PNG files in a unique artifact directory under the run. The plugin returns image
-metadata rather than binary data over RPC. The kernel checks size, PNG dimensions, and SHA-256
-before recording the evidence reference. Screenshots stay local and are not uploaded automatically.
-
 Commands have separate finite deadlines, persisted start/result records, and bounded output: 1 MiB
-for ordinary stdout, 64 KiB for stderr, and 16 MiB for screenshots. Discovery has no aggregate
+for ordinary stdout and 64 KiB for stderr. Discovery has no aggregate
 wall-clock deadline, so a list of instances is not constrained by a single command timeout.
 Cancellation and trace-persistence failure stop the owned plugin process. The kernel's execution
 lock prevents discovery from overlapping another local workflow executor.

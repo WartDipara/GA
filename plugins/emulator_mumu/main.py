@@ -11,13 +11,12 @@ from discovery import adb_endpoint, resolve_tools
 from game_automation.errors import ErrorCode, FrameworkError
 from game_automation.plugin_sdk.commands import Commands
 from game_automation.plugin_sdk.rpc import serve
-from game_automation.utilities.files import within
 from game_automation.utilities.values import digest
 
 MANIFEST = tomllib.loads(Path(__file__).with_name("plugin.toml").read_text(encoding="utf-8"))
 
 
-async def inspect_instance(commands, tools, raw, capture, workspace):
+async def inspect_instance(commands, tools, raw):
     instance = {
         "index": int(raw["index"]),
         "name": raw.get("name", ""),
@@ -59,13 +58,6 @@ async def inspect_instance(commands, tools, raw, capture, workspace):
             raise FrameworkError(ErrorCode.INVALID_ADB_OUTPUT)
         instance["width"], instance["height"] = map(int, sizes[-1])
         instance["shell_uid"] = int(identity[1])
-        if capture:
-            path = within(workspace, f"instance_{instance['index']}.png")
-            command = [tools["adb"], "-s", serial, "exec-out", "screencap", "-p"]
-            result = await commands.run(command, screenshot=path)
-            instance["screenshot"] = result["image"]
-            instance["width"] = result["image"]["width"]
-            instance["height"] = result["image"]["height"]
         instance["status"] = "ready"
     except FrameworkError as exc:
         if exc.code in (ErrorCode.TRACE_UNAVAILABLE, ErrorCode.CANCELLED, ErrorCode.CLOSED):
@@ -76,6 +68,8 @@ async def inspect_instance(commands, tools, raw, capture, workspace):
 
 
 async def discover(peer, request):
+    if request["capture"]:
+        raise FrameworkError(ErrorCode.SCREEN_PRIVACY_UNVERIFIED)
     commands = Commands(peer, request["command_timeout_seconds"], namespace="mumu")
     tools = await resolve_tools(commands, request)
     listing = await commands.run([tools["manager"], "info", "-v", "all"])
@@ -100,9 +94,8 @@ async def discover(peer, request):
             ErrorCode.DEVICE_SELECTION_REQUIRED, "Requested MuMu instance not found"
         )
     results = []
-    workspace = Path(request["workspace"]).resolve()
     for raw in sorted(instances, key=lambda item: int(item["index"])):
-        result = await inspect_instance(commands, tools, raw, request["capture"], workspace)
+        result = await inspect_instance(commands, tools, raw)
         results.append(result)
     ready = any(instance["status"] == "ready" for instance in results)
     result = {"provider": "mumu", "status": "ready" if ready else "blocked", "instances": results}

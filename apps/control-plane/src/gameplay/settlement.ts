@@ -3,7 +3,7 @@ import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import type { Fields } from '../utilities/values.js';
 import type { Assessment } from './agents.js';
 import type { Runtime } from './runtime.js';
-import type { Observation, Pending } from './types.js';
+import type { Pending, RuntimeObservation } from './types.js';
 
 type RecordedAssessment = ContractMap['action-settlement'];
 
@@ -31,7 +31,7 @@ export function readSettlement(runtime: Runtime, pending: Pending): RecordedAsse
 }
 
 export function settleAction(
-  runtime: Runtime, pending: Pending, observation: Observation, assessment: Assessment,
+  runtime: Runtime, pending: Pending, observation: RuntimeObservation, assessment: Assessment,
   source: string, commitCheckpoint?: true | (() => void), evidence?: Fields,
 ): void {
   if (assessment.status === 'unknown') return;

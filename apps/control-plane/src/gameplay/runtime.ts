@@ -11,7 +11,7 @@ import { integer, uid, type Fields } from '../utilities/values.js';
 import { within } from '../utilities/files.js';
 import type { Execution } from '../workflow/execution.js';
 import { ProgressStore } from './progress.js';
-import type { Action, Facts, Observation, Pending } from './types.js';
+import type { Action, Facts, Observation, Pending, RuntimeObservation } from './types.js';
 import { Diagnostics } from './diagnostics.js';
 
 export class Runtime {
@@ -127,8 +127,9 @@ export class Runtime {
           session: this.session,
           package_name: this.task['target'],
           workspace: within(this.directory, reference),
-          sensitive_regions: this.progress.data.sensitive_regions,
+          sensitive_regions: this.host.screenReview.masks,
           credential_path: this.credentialPath,
+          reviewed_frames: [...this.host.screenReview.frames.keys()],
         };
         const result = decode(
           'device-capture-result',
@@ -147,6 +148,7 @@ export class Runtime {
           sha256(image) !== result.screenshot.sha256
         )
           throw new FrameworkError(ErrorCode.INVALID_SCREENSHOT);
+        this.host.screenReview.requireFrame(result.screenshot.sha256);
         const observation = {
           ...result,
           observation_id: uid('obs'),
@@ -156,21 +158,28 @@ export class Runtime {
         this.record('gameplay.observation', observation);
         return observation;
       } catch (error) {
-        if (
-          !(error instanceof FrameworkError) ||
-          error.code !== ErrorCode.DEVICE_OBSERVATION_UNSTABLE ||
-          attempt === 2
-        )
-          throw error;
-        this.record('gameplay.observation.retry', { attempt: attempt + 1 });
+        if (!(error instanceof FrameworkError) || attempt === 2) throw error;
+        const transientPrivacy = error.code === ErrorCode.SCREEN_PRIVACY_UNVERIFIED && error.retryable;
+        if (error.code !== ErrorCode.DEVICE_OBSERVATION_UNSTABLE && !transientPrivacy) throw error;
+        // Each rejected frame was discarded. A fresh read can recover after a transient overlay.
+        this.record('gameplay.observation.retry', { attempt: attempt + 1, reason: error.code });
         await this.pause(1000);
       }
     }
   }
 
+  async observeRuntime(): Promise<RuntimeObservation> {
+    const request = { session: this.session, package_name: this.task['target'] };
+    const result = decode('device-runtime-result', await this.call('device.runtime', request, 0));
+    confirmSession(this.session, result.session);
+    const observation = { observation_id: uid('obs'), runtime: result.runtime };
+    this.record('gameplay.runtime.observed', observation);
+    return observation;
+  }
+
   async perform(
     action: Action,
-    observation: Observation,
+    observation: Observation | RuntimeObservation,
     source = 'operator',
     targetGuard: string | null = null,
     pageGuard: ContractMap['perception-locate-result']['page_guard'] = null,
@@ -204,6 +213,7 @@ export class Runtime {
       }
     }
     const data = this.progress.data;
+    const image = 'screenshot' in observation ? observation : null;
     if (data.pending)
       throw new FrameworkError(
         ErrorCode.ACTION_ALREADY_DISPATCHED,
@@ -225,7 +235,7 @@ export class Runtime {
       observation_id: observation.observation_id,
       action,
       run_id: this.runId,
-      image_ref: observation.evidence_ref,
+      ...(image ? { image_ref: image.evidence_ref } : {}),
       step_id: this.step,
       ...(exploration ? { exploration } : {}),
     };
@@ -235,9 +245,12 @@ export class Runtime {
       package_name: this.task['target'],
       runtime: observation.runtime,
       action,
-      sensitive_regions: observation.sensitive_regions,
-      observation_path: within(this.directory, observation.evidence_ref),
+      sensitive_regions: this.host.screenReview.masks,
       credential_path: this.credentialPath,
+      ...(image ? {
+        observation_path: within(this.directory, image.evidence_ref),
+        reviewed_frame: image.screenshot.sha256,
+      } : {}),
       target_guard: targetGuard,
       page_guard: pageGuard,
     };
@@ -278,7 +291,7 @@ export class Runtime {
     });
   }
 
-  checkpoint(observation: Observation): void {
+  checkpoint(observation: RuntimeObservation): void {
     this.progress.data.checkpoint = {
       run_id: this.runId,
       observation_id: observation.observation_id,

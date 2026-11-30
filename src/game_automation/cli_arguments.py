@@ -52,7 +52,6 @@ def parser():
         "emulators", help="Discover and inspect existing MuMu instances"
     )
     emulators.add_argument("--instance", type=int, help="MuMu instance index")
-    emulators.add_argument("--capture", action="store_true", help="Save local device screenshots")
     emulators.add_argument("--task-id", help="Attach discovery to an existing task")
     observe = commands.add_parser("observe", help="Capture the focused Android display")
     observe.add_argument("--instance", type=int, required=True, help="MuMu instance index")

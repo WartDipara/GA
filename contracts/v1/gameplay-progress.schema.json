@@ -323,8 +323,7 @@
           "required": [
             "observation_id",
             "action",
-            "run_id",
-            "image_ref"
+            "run_id"
           ],
           "additionalProperties": true
         },

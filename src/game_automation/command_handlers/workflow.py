@@ -79,7 +79,7 @@ def emulators(store, args):
         "kind": "emulator_discovery",
         "target": "mumu",
         "instance_index": args.instance,
-        "capture": args.capture,
+        "capture": False,
     }
     task_id = args.task_id or store.submit(task)
     return start_execution(store, task_id, "emulators", task)

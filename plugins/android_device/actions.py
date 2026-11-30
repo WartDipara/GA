@@ -3,9 +3,10 @@ import io
 import shlex
 from pathlib import Path
 
-from capture import masked_image
-from PIL import Image, ImageChops, ImageDraw, ImageStat
+from capture import read_controls
+from PIL import Image, ImageDraw
 from runtime import same_runtime, snapshot
+from screen_review import reviewed_frame
 
 from game_automation.errors import ErrorCode, FrameworkError
 from game_automation.utilities.values import digest
@@ -18,19 +19,32 @@ async def execute(device, request):
         raise FrameworkError(ErrorCode.STALE_OBSERVATION)
     kind = action["type"]
     display = current["focused_display"]
-    if kind not in ("launch", "return", "wait") and display is None:
-        raise FrameworkError(ErrorCode.STALE_OBSERVATION)
+    if kind == "credential":
+        controls = await read_controls(device, display) if display else []
+        matches = [
+            control for control in controls
+            if control["bounds"] == action["bounds"]
+            and control["enabled"]
+            and control["sensitive"] == (action["credential_field"] == "password")
+            and control["class_name"].endswith("EditText")
+        ]
+        if len(matches) != 1:
+            raise FrameworkError(
+                ErrorCode.DEVICE_ACTION_UNAPPROVED, "Credential field is ambiguous"
+            )
+    if kind not in ("launch", "return", "wait"):
+        frame = request.get("reviewed_frame")
+        if display is None or not frame:
+            raise FrameworkError(ErrorCode.DEVICE_ACTION_UNAPPROVED)
+        # Recheck the whole reviewed frame. A similar crop can hide a different modal.
+        captured, _ = await reviewed_frame(device, display, request["sensitive_regions"], (frame,))
+        if digest(Path(request["observation_path"]).read_bytes()) != frame:
+            raise FrameworkError(ErrorCode.STALE_OBSERVATION)
     if kind in ("tap", "swipe", "long_press", "credential"):
         x, y = action["x"], action["y"]
         if not 0 <= x < display["width"] or not 0 <= y < display["height"]:
             raise FrameworkError(ErrorCode.STALE_OBSERVATION)
-        captured = await device.run("exec-out", "screencap", "-p", raw=True)
-        current_image = Image.open(
-            io.BytesIO(masked_image(captured["data"], request["sensitive_regions"]))
-        ).convert("RGB")
-        reference = Image.open(Path(request["observation_path"])).convert("RGB")
-        if current_image.size != reference.size:
-            raise FrameworkError(ErrorCode.STALE_OBSERVATION)
+        current_image = Image.open(io.BytesIO(captured))
         bounds = action["bounds"] or [
             max(0, x - 32),
             max(0, y - 32),
@@ -44,10 +58,7 @@ async def execute(device, request):
         ):
             raise FrameworkError(ErrorCode.STALE_OBSERVATION)
         guard = request.get("target_guard")
-        if guard and (
-            digest(reference.crop(bounds).tobytes()) != guard
-            or digest(current_image.crop(bounds).tobytes()) != guard
-        ):
+        if guard and digest(current_image.crop(bounds).tobytes()) != guard:
             raise FrameworkError(ErrorCode.STALE_OBSERVATION)
         page_guard = request.get("page_guard")
         if page_guard:
@@ -58,9 +69,6 @@ async def execute(device, request):
             guarded_page = guarded_page.point(lambda value: value // 32 * 32)
             if digest(guarded_page.tobytes()) != page_guard["sha256"]:
                 raise FrameworkError(ErrorCode.STALE_OBSERVATION)
-        difference = ImageChops.difference(current_image.crop(bounds), reference.crop(bounds))
-        if sum(ImageStat.Stat(difference).mean) / (3 * 255) > 0.12:
-            raise FrameworkError(ErrorCode.STALE_OBSERVATION)
     if kind == "return" and not current["alive"]:
         raise FrameworkError(ErrorCode.GAMEPLAY_BLOCKED)
     if kind == "credential":

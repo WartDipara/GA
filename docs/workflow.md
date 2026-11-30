@@ -111,7 +111,9 @@ Resume the owning workflow, not its child execution. Successfully checkpointed s
 an incomplete or blocked child resumes using its original run and action ledger. Even a child
 created just before a crash is rediscovered before another child can be created for that step.
 Existing device reconciliation rules inspect unknown outcomes before taking further actions. A
-blocked, failed or cancelled child stops progression to the next APK. A terminal child is not
+screen safety block preserves the affected device and permits independent APKs to continue on their
+own instances. The workflow remains blocked until those missing results are resolved. Other blocked,
+failed or cancelled children stop progression to the next APK. A terminal child is not
 automatically replaced or retried. Cancelling the workflow reaches the active child's host checks
 and prevents later stages from starting.
 

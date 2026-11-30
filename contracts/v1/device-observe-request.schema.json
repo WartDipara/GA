@@ -45,6 +45,9 @@
     "workspace": {
       "type": "string",
       "minLength": 1
+    },
+    "metadata_only": {
+      "const": true
     }
   },
   "required": ["session", "workspace"],

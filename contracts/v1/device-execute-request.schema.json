@@ -370,6 +370,10 @@
       "type": "string",
       "maxLength": 2000
     },
+    "reviewed_frame": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
     "target_guard": {
       "anyOf": [
         {
@@ -422,7 +426,6 @@
     "runtime",
     "action",
     "sensitive_regions",
-    "observation_path",
     "credential_path"
   ],
   "additionalProperties": false

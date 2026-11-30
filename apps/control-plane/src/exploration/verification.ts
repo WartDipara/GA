@@ -76,7 +76,7 @@ export function elementVerification(
         top <= request.action.y &&
         request.action.y < bottom
       )) ||
-    resolve(request.observation_path) !==
+    !request.observation_path || resolve(request.observation_path) !==
       within(store.runDirectory(runId), text(beforeEvent.payload['evidence_ref']))
   )
     return unknown('action-does-not-match-current-element');

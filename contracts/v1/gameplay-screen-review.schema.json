@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://game-automation.local/contracts/v1/gameplay-screen-review",
+  "type": "object",
+  "properties": {
+    "masks": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "array",
+        "items": { "type": "integer", "minimum": 0 },
+        "minItems": 4,
+        "maxItems": 4
+      }
+    },
+    "frames": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-f0-9]{64}$" },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "maxItems": 100,
+        "uniqueItems": true
+      }
+    }
+  },
+  "required": ["masks", "frames"],
+  "additionalProperties": false
+}

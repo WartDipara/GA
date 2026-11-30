@@ -6,6 +6,7 @@ import { buildWorkflow, type Stage } from './assembly.js';
 import { verifyWorkflowDevices } from './device-preflight.js';
 import type { Execution } from './execution.js';
 import { revalidateDeviceStage } from './revalidation.js';
+import { isScreenSafetyError } from './state-policy.js';
 
 interface Context {
   outputs: Fields;
@@ -216,6 +217,10 @@ export class Scheduler {
           payload['reason'] =
             store.events(child, { kinds: ['run.state'], limit: 1 }).at(-1)?.payload['reason'] ??
             null;
+          const reason = object(payload['reason'] ?? {});
+          const code = reason['code'];
+          if (result['status'] === 'blocked' && isScreenSafetyError(code))
+            throw new FrameworkError(code, 'Stage is paused at its screen safety boundary');
           throw new FrameworkError(
             ErrorCode.WORKFLOW_BLOCKED,
             `Stage ${stage.name} for APK ${String(context.apkIndex)}: ${child} is ${text(result['status'])}; inspect the child and resume the workflow`,
@@ -233,11 +238,11 @@ export class Scheduler {
     } catch (error) {
       const failure = frameworkError(error);
       payload['duration_ms'] = Math.round(performance.now() - started);
-      payload['status'] = [ErrorCode.CANCELLED, ErrorCode.PREVIOUS_PROCESS_EXITED].includes(
-        failure.code,
-      )
-        ? 'incomplete'
-        : 'failed';
+      payload['status'] = isScreenSafetyError(failure.code)
+        ? 'blocked'
+        : [ErrorCode.CANCELLED, ErrorCode.PREVIOUS_PROCESS_EXITED].includes(failure.code)
+          ? 'incomplete'
+          : 'failed';
       payload['error'] = failure.details();
       if (child) payload['child_status'] = store.run(child)['status'];
       store.event(this.runId, 'workflow.stage.failed', payload, { span_id: span });
@@ -278,6 +283,7 @@ export class Scheduler {
       );
     }
     let index = 0;
+    const blockedApks: number[] = [];
     while (index < stages.length) {
       const stage = stages[index];
       if (!stage) throw new FrameworkError(ErrorCode.WORKFLOW_INVALID);
@@ -290,9 +296,22 @@ export class Scheduler {
       while (stages[end]?.perApk) end++;
       for (let apkIndex = 0; apkIndex < task.source_ids.length; apkIndex++) {
         const item: Context = { outputs: { ...context.outputs }, apkIndex };
-        for (const next of stages.slice(index, end)) await this.step(next, item);
+        try {
+          for (const next of stages.slice(index, end)) await this.step(next, item);
+        } catch (error) {
+          if (!(error instanceof FrameworkError) || !isScreenSafetyError(error.code)) throw error;
+          // The workflow uses a distinct instance per APK, so later APKs cannot disturb this one.
+          blockedApks.push(apkIndex);
+          this.execution.store.event(this.runId, 'workflow.apk.safety_blocked', {
+            apk_index: apkIndex, instance_index: task.instances[apkIndex] ?? null, error: error.details(),
+          });
+        }
       }
       index = end;
+    }
+    if (blockedApks.length) {
+      this.execution.store.event(this.runId, 'workflow.safety.incomplete', { apk_indices: blockedApks });
+      throw new FrameworkError(ErrorCode.WORKFLOW_BLOCKED, 'One or more APKs remain paused at a safety boundary');
     }
   }
 }

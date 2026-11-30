@@ -72,6 +72,11 @@
     "credential_path": {
       "type": "string",
       "maxLength": 2000
+    },
+    "reviewed_frames": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+      "uniqueItems": true
     }
   },
   "required": [

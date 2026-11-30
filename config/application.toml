@@ -49,6 +49,9 @@ supervisor_recovery_rounds = 2
 evidence_budget_bytes = 4294967296
 reserve_bytes = 2147483648
 
+# Operator-reviewed screen hashes and safe action keys, grouped by exact APK SHA-256.
+[gameplay.screen_reviews]
+
 # Agent IDs are routing names. Assign each job title to exactly one agent.
 [gameplay.agents.agent_tom]
 job_title = "Test Lead"

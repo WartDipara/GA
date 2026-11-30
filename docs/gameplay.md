@@ -51,7 +51,8 @@ record's text, reuse the filter with `before_sequence` set to its `seq + 1` and 
 messages and submitted inputs can be inspected without relying on the provider session. Missing
 historical artifacts are recorded as unavailable.
 
-Core role instructions and the active goal Skill are loaded by default. Entry, exploration,
+Both core roles receive [Core agent execution](../skills/core-agent-execution/SKILL.md) every turn.
+Role instructions and the active goal Skill are loaded by default. Entry, exploration,
 battle, and recovery Skills can be requested by name. Workers receive only the assigned Skill.
 A Skill can expose a game reference at `references/games/<package>/<version-code>.md` under its
 own directory. The lead can request the matching reference if one is pinned in the batch. The
@@ -60,8 +61,9 @@ inference. Changed dependencies require a new batch. Submitted inputs preserve t
 
 The lead receives sanitized images bounded to 1280 pixels on the long edge and 768 pixels on the
 short edge. Each image declares its coordinate space. Perception targets and actions are expressed
-in image pixels and validated when converted back to native coordinates. Raw screenshots and
-credential values remain local. Device command status and authenticated entry are separate facts.
+in image pixels and validated when converted back to native coordinates. Reviewed images are the
+only screenshot input. Raw screenshots remain in memory until the privacy gate decides their fate.
+Device command status and authenticated entry are separate facts.
 Use `game-auto provide <run_id> --text "..."` to add scoped user clarification before resuming the
 owning workflow. Supplements cannot override kernel action restrictions.
 
@@ -163,12 +165,55 @@ victory settlement and a subsequent changed stage marker. Skill selection, waiti
 enemies do not establish a cleared level. Real payment, external recharge and account deletion are
 prohibited; in-game resources are permitted within the task.
 
-## Evidence and reports
+## Review screens and actions
 
-Known credentials are removed by local Windows OCR before screenshot persistence. Identified input
-fields and declared sensitive regions are masked geometrically. OCR is a best-effort detector, not
-a guarantee for arbitrary private content. Unavailable privacy processing blocks capture.
-Screenshots remain local except sanitized images explicitly submitted to the selected model.
+The operator owns screen and action approval. The batch freezes the review in
+`config/application.toml` under `gameplay.screen_reviews`, keyed by the exact APK SHA-256. The
+Android plugin applies the configured pixel masks in memory and checks the SHA-256 of the complete
+RGB PNG. An unrecognized frame is discarded. A reviewed frame is eligible for evidence storage
+and model input. Existing captures must pass the same review before they can be sent to a model.
+Foreground launch and return can use process and focus evidence without capturing an image.
+
+Review an independently obtained, already sanitized reference for each supported screen state.
+Inspect the action and its possible consequences in the game before approving it. Real payments,
+account deletion and ambiguous confirmation actions are outside the permitted catalog. Maintain
+references at the native resolution. Masks use `[left, top, right, bottom]` with exclusive right
+and bottom edges. All frames in one APK review use those masks.
+
+```powershell
+uv run --locked python tools/screen-review-digest.py <reviewed-sanitized-png>
+```
+
+```toml
+[gameplay.screen_reviews."<apk-sha256>"]
+masks = [[40, 120, 320, 180]]
+
+[gameplay.screen_reviews."<apk-sha256>".frames]
+"<frame-sha256>" = ["tap:480:600", "back"]
+```
+
+An empty action list approves observation only. The execution layer matches the action key against
+the reviewed frame, and Android verifies that the complete frame still matches before dispatch.
+Keys use native pixels and durations in milliseconds. The supported forms are `back`,
+`tap:x:y`, `long_press:x:y:duration`, `swipe:x:y:end_x:end_y:duration` and
+`credential:field:x:y`. Credential entry also requires a covered field and a unique matching
+native input control. Other gestures cannot cross a mask.
+
+The pipeline runs without per-frame approvals. An unrecognized frame is discarded immediately
+and recorded. The kernel can take up to two fresh readings within the deadline to let a transient
+overlay pass. A missing policy or persistent mismatch blocks the affected APK with the last
+checkpoint and unresolved action ID. Other APKs on their own instances continue automatically.
+The final workflow remains blocked while any APK lacks required evidence.
+
+Use `game-auto resume <run_id> --new-batch` after changing the reusable policy. Resuming with the
+same policy uses `game-auto resume <run_id>`. Both paths keep the original task deadline,
+reuse verified progress and reconcile unresolved actions under their original IDs.
+
+The approval is reusable for the same APK and screen state. A mask can cover a region that changes
+between captures if the task and approved gesture do not depend on that region. Changes outside
+the masks require another reviewed reference. The repository ships with an empty review catalog.
+
+## Evidence and reports
 
 Evidence defaults to 4 GiB plus a 2 GiB free-space reserve. Admission includes artifacts and a
 conservative allowance for SQLite events/indexes. Exhaustion retains the last durable checkpoint

@@ -197,7 +197,7 @@ def load(store, run_id):
     return manifest
 
 
-def build_input(store, run_id, stage, context, output_schema, *, images=()):
+def build_input(store, run_id, stage, context, output_schema):
     manifest = load(store, run_id)
     config = manifest["skills_config"]
     if stage not in config["stages"]:
@@ -227,11 +227,5 @@ def build_input(store, run_id, stage, context, output_schema, *, images=()):
     )
     text_input = {"type": "text", "text": prompt_text}
     inputs.append(text_input)
-    task_directory = store.task_dir(store.run(run_id)["task_id"])
-    for path in images:
-        image_path = Path(path).resolve()
-        if not image_path.is_file() or not image_path.is_relative_to(task_directory):
-            raise FrameworkError(ErrorCode.INVALID_SCREENSHOT)
-        inputs.append({"type": "localImage", "path": str(image_path)})
     turn_input = {"input": inputs, "outputSchema": output_schema}
     return turn_input

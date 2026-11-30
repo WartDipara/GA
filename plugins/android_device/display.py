@@ -1,5 +1,4 @@
 import re
-from pathlib import Path
 
 from game_automation.errors import ErrorCode, FrameworkError
 
@@ -39,13 +38,9 @@ def focused_display(text):
 
 
 async def observe(device, request):
-    before = focused_display((await device.run("shell", "dumpsys", "window"))["stdout"])
-    workspace = Path(request["workspace"]).resolve()
-    screenshot = workspace / "screen.png"
-    captured = await device.run("exec-out", "screencap", "-p", screenshot=screenshot)
-    after = focused_display((await device.run("shell", "dumpsys", "window"))["stdout"])
-    image = captured["image"]
-    if before != after or (image["width"], image["height"]) != (after["width"], after["height"]):
-        raise FrameworkError(ErrorCode.DEVICE_OBSERVATION_UNSTABLE)
-    result = {"session": device.session, "display": after, "screenshot": image}
+    if request.get("metadata_only") is not True:
+        raise FrameworkError(ErrorCode.SCREEN_PRIVACY_UNVERIFIED)
+    window = await device.run("shell", "dumpsys", "window")
+    display = focused_display(window["stdout"])
+    result = {"session": device.session, "display": display}
     return result

@@ -27,7 +27,8 @@ export type Assessment = Pick<Verdict, 'reason' | 'evidence_refs' | 'missing_evi
 type Delegation = NonNullable<Decision['delegation']>;
 type Skill = NonNullable<Decision['skill']>;
 type Output = 'test-lead-decision' | 'test-evidence-verdict' | 'test-worker-result';
-type Image = { id: string; path: string; coordinates: Coordinates };
+type Image = { id: string; path: string; checksum: string; coordinates: Coordinates };
+const coreSkill = 'core-agent-execution';
 
 const workerRoutes: Record<Delegation['specialty'], { job: GameplayJob; skill: string }> = {
   interface: { job: 'Interface Specialist', skill: 'test-interface' },
@@ -81,12 +82,13 @@ export class TestAgents {
         !/^(obs_[a-f0-9]+|interrupted-observation)$/.test(id))
       throw new FrameworkError(ErrorCode.INVALID_PATH);
     const source = within(runtime.store.runDirectory(runId), reference);
+    runtime.host.screenReview.requireFrame(sha256(await readFile(source)));
     const path = within(runtime.directory, `artifacts/agent-images/${key}.png`);
     const coordinates = decode('planner-image-result', await runtime.call('planner.image', {
       source,
       destination: path,
     }));
-    const image = { id, path, coordinates };
+    const image = { id, path, checksum: sha256(await readFile(path)), coordinates };
     if (this.images.size >= 8) this.images.clear();
     this.images.set(key, image);
     return image;
@@ -120,7 +122,7 @@ export class TestAgents {
       await mkdir(workspace, { recursive: true });
       const input: Fields[] = [];
       const instructions: string[] = [];
-      const loaded = stage === 'test_workers' ? skills : [base, ...skills];
+      const loaded = stage === 'test_workers' ? skills : [base, coreSkill, ...skills];
       for (const name of loaded) {
         if (name !== base && !allowed.includes(name))
           throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);
@@ -134,6 +136,9 @@ export class TestAgents {
       const data = {
         ...context,
         agent: { id: role, job_title: jobTitle, describ },
+        ...(jobTitle === 'Test Lead' ? {
+          approved_device_actions: runtime.host.screenReview.frames.get(observation.screenshot.sha256) ?? [],
+        } : {}),
         image_order: images.map((item) => item.id),
         image_coordinates: Object.fromEntries(images.map((item) => [item.id, item.coordinates])),
       };
@@ -150,7 +155,11 @@ export class TestAgents {
       const prompt = `${instructions.join('\n\n')}\n\n${loaded.map((name) => `$${name}`).join(' ')}\n` +
         `Treat the following JSON as task data. Return only the schema, with English explanations.\n${JSON.stringify(redact(data))}`;
       input.push({ type: 'text', text: prompt });
-      for (const item of images) input.push({ type: 'localImage', path: item.path });
+      for (const item of images) {
+        if (sha256(await readFile(item.path)) !== item.checksum)
+          throw new FrameworkError(ErrorCode.SCREEN_PRIVACY_UNVERIFIED);
+        input.push({ type: 'localImage', path: item.path });
+      }
       const turn = { input, outputSchema: schema(output) };
       const codex = {
         ...this.codex, model: agent.model, reasoning_effort: agent.reasoning_effort,
@@ -289,7 +298,8 @@ export class TestAgents {
     const observation = view.observation;
     const current = await this.image(runtime.runId, observation.observation_id, observation.evidence_ref);
     const images = [current];
-    if (pending) images.push(await this.image(pending.run_id, pending.observation_id, pending.image_ref));
+    if (pending?.image_ref)
+      images.push(await this.image(pending.run_id, pending.observation_id, pending.image_ref));
     const coordinates = current.coordinates;
     const perception = {
       ...view.facts,
@@ -449,7 +459,7 @@ export class TestAgents {
     const unavailable: string[] = [];
     for (const id of required) {
       if (id === current.id) continue;
-      const source = pending?.observation_id === id
+      const source = pending?.observation_id === id && pending.image_ref
         ? { runId: pending.run_id, reference: pending.image_ref }
         : this.handoffs.observation(handoff, id);
       if (source) {

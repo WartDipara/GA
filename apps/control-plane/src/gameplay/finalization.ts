@@ -4,6 +4,7 @@ import { Host } from '../kernel/host.js';
 import { uid, type Fields } from '../utilities/values.js';
 import { actionReserveMs } from '../workflow/deadline.js';
 import type { Execution } from '../workflow/execution.js';
+import { isScreenSafetyError } from '../workflow/state-policy.js';
 
 /** Settled-state cleanup is independent of business outcomes and report-only recovery. */
 async function closeGame(
@@ -20,6 +21,8 @@ async function closeGame(
   const remaining = execution.deadline.remaining();
   const unresolved = store.actionRecords.unresolvedForWorkspace(instance, apkKey);
   const state = store.events(runId, { kinds: ['run.state'], limit: 1 }).at(-1);
+  const reason = object(state?.payload['reason'] ?? {});
+  const safetyPaused = state?.payload['to'] === 'blocked' && isScreenSafetyError(reason['code']);
   const attempted = store.events(runId, {
     kinds: ['gameplay.lifecycle.started', 'gameplay.lifecycle.skipped'], limit: 1,
   }).at(-1);
@@ -28,11 +31,12 @@ async function closeGame(
     attempted.payload['state_event_id'] === state?.event_id
   )
     return;
-  if (unresolved.length || (remaining !== null && remaining < actionReserveMs)) {
+  if (safetyPaused || unresolved.length || (remaining !== null && remaining < actionReserveMs)) {
+    // Preserve the blocked screen and process so a later observation can resume the same test.
     const skipped = {
       operation: 'close',
       status: 'skipped',
-      reason: unresolved.length ? 'unresolved-action' : 'task-deadline',
+      reason: safetyPaused ? 'screen-safety-paused' : unresolved.length ? 'unresolved-action' : 'task-deadline',
       action_ids: unresolved.map((action) => action.action_id),
       remaining_ms: remaining,
       state_event_id: state?.event_id ?? null,

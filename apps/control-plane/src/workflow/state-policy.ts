@@ -1,5 +1,10 @@
 import { ErrorCode } from '@game-automation/contracts/errors';
 
+export function isScreenSafetyError(code: unknown): code is
+  ErrorCode.SCREEN_PRIVACY_UNVERIFIED | ErrorCode.DEVICE_ACTION_UNAPPROVED {
+  return code === ErrorCode.SCREEN_PRIVACY_UNVERIFIED || code === ErrorCode.DEVICE_ACTION_UNAPPROVED;
+}
+
 export const blockedErrors = new Set<ErrorCode>([
   ErrorCode.NODE_UNAVAILABLE,
   ErrorCode.NODE_RUNTIME_MISMATCH,
@@ -30,6 +35,8 @@ export const blockedErrors = new Set<ErrorCode>([
   ErrorCode.INVALID_ADB_OUTPUT,
   ErrorCode.INVALID_MUMU_OUTPUT,
   ErrorCode.INVALID_SCREENSHOT,
+  ErrorCode.SCREEN_PRIVACY_UNVERIFIED,
+  ErrorCode.DEVICE_ACTION_UNAPPROVED,
   ErrorCode.LOCAL_COMMAND_FAILED,
   ErrorCode.MUMU_UNAVAILABLE,
   ErrorCode.MUMU_SELECTION_REQUIRED,

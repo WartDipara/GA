@@ -198,6 +198,12 @@ class ErrorCode(StrEnum):
     INVALID_RUN_LIMIT = ("INVALID_RUN_LIMIT", "Run list limit must be between 1 and 200")
     INVALID_SKILL = ("INVALID_SKILL", "Invalid skill name")
     INVALID_SCREENSHOT = ("INVALID_SCREENSHOT", "Screenshot evidence is missing or invalid")
+    SCREEN_PRIVACY_UNVERIFIED = (
+        "SCREEN_PRIVACY_UNVERIFIED", "Screenshot has no matching privacy review"
+    )
+    DEVICE_ACTION_UNAPPROVED = (
+        "DEVICE_ACTION_UNAPPROVED", "Device action has no matching safety approval"
+    )
     INVALID_MUMU_OUTPUT = ("INVALID_MUMU_OUTPUT", "MuMu returned unrecognized instance information")
     INVALID_STAGE = ("INVALID_STAGE", "Invalid stage")
     INVALID_STATE = ("INVALID_STATE", "Operation is not allowed in the current state")

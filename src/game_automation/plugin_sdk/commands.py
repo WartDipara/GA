@@ -2,9 +2,8 @@ import asyncio
 import time
 
 from game_automation.errors import ErrorCode, FrameworkError
-from game_automation.plugin_sdk.images import png_dimensions
 from game_automation.plugin_sdk.rpc import spawn, terminate
-from game_automation.utilities.values import digest, uid
+from game_automation.utilities.values import uid
 
 
 async def read_limited(stream, limit):
@@ -33,10 +32,8 @@ class Commands:
         self,
         command,
         *,
-        screenshot=None,
         allow_failure=False,
         stdin=None,
-        transform=None,
         sensitive=False,
         raw=False,
     ):
@@ -54,7 +51,7 @@ class Commands:
                     process.stdin.write(stdin)
                     await process.stdin.drain()
                     process.stdin.close()
-                limit = 16 * 1024 * 1024 if screenshot or raw else 1024 * 1024
+                limit = 16 * 1024 * 1024 if raw else 1024 * 1024
                 readers = [
                     asyncio.create_task(read_limited(process.stdout, limit)),
                     asyncio.create_task(read_limited(process.stderr, 65536)),
@@ -66,20 +63,7 @@ class Commands:
             if sensitive:
                 stdout = b""
                 result["stderr"] = "[Sensitive command output suppressed]"
-            if screenshot and process.returncode == 0:
-                if transform:
-                    stdout = transform(stdout)
-                width, height = png_dimensions(stdout[:24])
-                screenshot.parent.mkdir(parents=True, exist_ok=True)
-                screenshot.write_bytes(stdout)
-                result["image"] = {
-                    "file_name": screenshot.name,
-                    "size_bytes": len(stdout),
-                    "sha256": digest(stdout),
-                    "width": width,
-                    "height": height,
-                }
-            elif not raw:
+            if not raw:
                 result["stdout"] = self.sanitize(stdout.decode("utf-8", errors="replace"))
             result["duration_ms"] = round((time.monotonic() - started) * 1000)
             if process.returncode != 0 and not allow_failure:

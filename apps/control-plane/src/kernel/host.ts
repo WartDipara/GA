@@ -10,9 +10,11 @@ import { DeviceLifecycle, LifecycleOperation } from './device-lifecycle.js';
 import { HostTrace } from './host-trace.js';
 import { PluginProcess } from './plugin-process.js';
 import { PluginRequests } from './plugin-requests.js';
+import { ScreenReview } from './screen-review.js';
 
 /** Coordinates host services without exposing plugin transport or device authority to callers. */
 export class Host {
+  readonly screenReview: ScreenReview;
   private readonly trace: HostTrace;
   private readonly application: Fields;
   private readonly workflowRun: string | null;
@@ -44,11 +46,14 @@ export class Host {
     admitAction?: () => void,
   ) {
     this.application = object(configuration['application']);
+    this.screenReview = new ScreenReview(store.input(runId), this.application);
     this.workflowRun = optionalText(store.input(runId)['workflow_run']);
     const registry = new CapabilityRegistry(configuration['providers']);
     this.trace = new HostTrace(store, runId);
     this.deviceLifecycle = new DeviceLifecycle(store, runId, this.trace, signal);
-    this.authorization = new CapabilityAuthorization(store, runId, registry, this.deviceLifecycle, admitAction);
+    this.authorization = new CapabilityAuthorization(
+      store, runId, registry, this.deviceLifecycle, this.screenReview, admitAction,
+    );
     this.retries = new CallRetries(store, runId, this.application, registry, this.trace);
     this.process = new PluginProcess(this.application);
     this.requests = new PluginRequests(this.trace, this.authorization,

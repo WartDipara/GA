@@ -9,6 +9,7 @@ export type Observation = ContractMap['device-capture-result'] & {
   observed_at_ms: number;
   evidence_ref: string;
 };
+export type RuntimeObservation = Pick<Observation, 'runtime' | 'observation_id'>;
 export type Routine = ContractMap['gameplay-routine'];
 export type Pending = NonNullable<Progress['pending']>;
 export type Coordinates = ContractMap['planner-image-result'];

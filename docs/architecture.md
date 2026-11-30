@@ -116,8 +116,8 @@ before business validation. Provider rules do not leak into other modules.
 ## Current scope
 
 MuMu is the initial emulator provider. The `emulator_mumu` plugin resolves its local tools and
-instance endpoints, queries Android readiness, and captures local screenshots on request. The kernel
-validates evidence and records discovery in the `emulators` run mode. Provider-specific paths and
+instance endpoints and queries Android readiness. The kernel validates and records discovery in the
+`emulators` run mode. Provider-specific paths and
 management commands stay inside the adapter. Guarded application activation is available through
 the kernel; emulator restart/creation remain outside this release. See [MuMu discovery](emulators.md).
 
