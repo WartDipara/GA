@@ -4,10 +4,12 @@ import { performance } from 'node:perf_hooks';
 import { object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError, frameworkError } from '@game-automation/contracts/errors';
 import { atomicJson, atomicText, within } from '../utilities/files.js';
+import { escapeHtml } from '../utilities/html.js';
 import { uid, type Fields } from '../utilities/values.js';
 import type { Execution } from '../workflow/execution.js';
 import { settledStatuses } from '../workflow/state-policy.js';
-import { artifactFailureEvent } from '../gameplay/artifact-failure.js';
+import { artifactFailureEvent } from '../storage/artifact-failures.js';
+import { artifactFailureReport } from './artifact-failure.js';
 
 function outcome(execution: Execution, runId: string, snapshot: Fields): void {
   const store = execution.store;
@@ -67,11 +69,16 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
   };
   const directory = join(store.runDirectory(runId), 'reports');
   atomicJson(join(directory, 'execution.json'), report);
-  const escaped = JSON.stringify(report, null, 2)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-  const document = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Execution outcome</title><style>body{font:16px system-ui;max-width:1100px;margin:32px auto;padding:20px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>Execution outcome</h1><p>Recorded outcomes remain authoritative. Missing evidence is not success.</p><pre>${escaped}</pre></html>`;
+  const escaped = escapeHtml(JSON.stringify(report, null, 2));
+  const failureReport = artifactFailureReport(store, runId, states.at(-1)?.event_id);
+  const document = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Execution outcome</title><style>
+body{font:16px system-ui;max-width:1100px;margin:32px auto;padding:20px;overflow-wrap:anywhere}
+pre{white-space:pre-wrap}dt{font-weight:600}dd{margin-bottom:.5em}
+</style><h1>Execution outcome</h1><p>Recorded outcomes remain authoritative.</p>
+${failureReport}<h2>Structured record</h2><pre>${escaped}</pre></html>`;
   atomicText(join(directory, 'execution.html'), document);
 }
 

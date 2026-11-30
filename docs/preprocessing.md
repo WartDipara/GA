@@ -30,8 +30,11 @@ analysis candidates. Device acceptance is required for any probe capability.
 
 When a catalog-bound preparation or game execution fails, its execution report includes factual
 failure evidence and the Evidence Judge's disposition when review completes within the deadline.
-An unavailable review leaves the recorded execution result intact. A return requires a cited
-package validation or installation rejection event.
+The failed state, factual record, and report request commit together. Open the execution's
+Outcome report for the recorded reproduction references, expected and actual results, device
+and APK versions, unresolved actions, and attribution status. The report marks comparable
+attempts and unattached log evidence explicitly. An unavailable review leaves the execution
+result intact. A return requires a cited package validation or installation rejection event.
 
 ```powershell
 uv run --locked game-auto factory-issues

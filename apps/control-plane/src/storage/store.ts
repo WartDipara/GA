@@ -5,6 +5,7 @@ import { decode, object, text, type ContractMap } from '@game-automation/contrac
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { ActionLedger } from './action-ledger.js';
 import { ArtifactCatalog } from './artifact-catalog.js';
+import { ArtifactFailures } from './artifact-failures.js';
 import { ActionRepository } from './action-repository.js';
 import { ExplorationRepository } from './exploration-repository.js';
 import { Database } from './database.js';
@@ -47,6 +48,7 @@ function subject(task: Fields): string {
 
 export class Store {
   private readonly artifacts = new ArtifactCatalog(this);
+  readonly artifactFailures = new ArtifactFailures(this);
   private readonly trace: TraceWriter;
   private readonly ledger: ActionLedger;
   private readonly runState: RunState;
@@ -411,6 +413,8 @@ export class Store {
           break;
         case 'transition':
           this.runState.transition(runId, params);
+          if (params['status'] === RunStatus.Failed || params['status'] === RunStatus.Blocked)
+            this.artifactFailures.capture(runId);
           break;
         case 'save_session': {
           const role = text(params['role']);

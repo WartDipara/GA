@@ -10,7 +10,7 @@ import { requireDiskSpace } from '../utilities/disk.js';
 import { actionReserveMs, defaultTaskSeconds, TaskDeadline } from './deadline.js';
 import { Scheduler } from './scheduler.js';
 import { play } from '../gameplay/play.js';
-import { recordArtifactFailure } from '../gameplay/artifact-failure.js';
+import { reviewArtifactFailure } from '../gameplay/artifact-failure.js';
 import { finalizeGames, recoverFinalization } from '../gameplay/finalization.js';
 import { blockedErrors, settledStatuses } from './state-policy.js';
 
@@ -314,7 +314,7 @@ export class Execution {
       this.store.command('transition', { run_id: runId, status, reason: failure.details() });
       if (!this.store.database.failure) {
         try {
-          await recordArtifactFailure(this, runId, loadedManifest);
+          await reviewArtifactFailure(this, runId, loadedManifest);
         } catch (reviewError) {
           if (!this.store.database.failure)
             this.store.event(runId, 'artifact.test.review_failed', {

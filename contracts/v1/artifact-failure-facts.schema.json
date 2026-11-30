@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://game-automation.local/contracts/v1/artifact-failure-facts",
+  "type": "object",
+  "properties": {
+    "artifact_id": { "type": "string", "minLength": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "state_event_id": { "type": "string", "minLength": 1 },
+    "status": { "enum": ["failed", "blocked"] },
+    "scenario": { "const": "activate-game" },
+    "expected_result": { "type": "string", "minLength": 1 },
+    "reproduction_refs": { "$ref": "#/$defs/references" },
+    "reproduction_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "operation": { "type": "string", "minLength": 1 },
+          "event_id": { "type": "string", "minLength": 1 }
+        },
+        "required": ["operation", "event_id"],
+        "additionalProperties": false
+      }
+    },
+    "occurred_at": { "type": "string", "minLength": 1 },
+    "failure": {},
+    "device": {
+      "type": "object",
+      "properties": {
+        "instance_index": { "type": "integer", "minimum": 0 },
+        "instance_id": { "type": ["string", "null"] }
+      },
+      "required": ["instance_index"],
+      "additionalProperties": false
+    },
+    "app_version": { "type": ["string", "null"] },
+    "app_version_code": { "type": ["string", "null"] },
+    "checkpoint": { "type": ["string", "null"] },
+    "last_dispatched_action": { "type": ["string", "null"] },
+    "unresolved_actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "minLength": 1 }
+        },
+        "required": ["action_id", "status"],
+        "additionalProperties": false
+      }
+    },
+    "evidence_refs": { "$ref": "#/$defs/references" },
+    "log_event_id": { "type": ["string", "null"] },
+    "reproducibility": { "const": "Unconfirmed" }
+  },
+  "required": [
+    "artifact_id", "revision", "run_id", "state_event_id", "status", "scenario",
+    "expected_result", "reproduction_refs", "occurred_at", "failure", "device",
+    "app_version", "checkpoint", "last_dispatched_action", "unresolved_actions",
+    "evidence_refs", "reproducibility"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "references": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  }
+}

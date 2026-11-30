@@ -20,6 +20,7 @@ const paths = {
   operation: '$.payload.operation',
   apkHash: '$.payload.sha256',
   artifact: '$.payload.artifact_id',
+  failure: '$.payload.failure_id',
   packageName: '$.payload.package_name',
 };
 
