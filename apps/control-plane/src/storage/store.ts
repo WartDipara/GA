@@ -1,13 +1,17 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { and, eq } from 'drizzle-orm';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { decode, object, text, type ContractMap } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
+import { ActionLedger } from './action-ledger.js';
 import { ActionRepository } from './action-repository.js';
 import { ExplorationRepository } from './exploration-repository.js';
 import { Database } from './database.js';
 import { DeviceReservations } from './device-reservations.js';
 import { EventRepository, type EventQuery } from './event-repository.js';
+import { RunState } from './run-state.js';
+import { RunStatus } from './ledger-states.js';
+import { TraceWriter, type TraceIds } from './trace-writer.js';
 import { TaskRepository } from './task-repository.js';
 import { WorkflowRepository } from './workflow-repository.js';
 import { insertionOrder } from './sqlite-expressions.js';
@@ -21,18 +25,12 @@ import {
   taskAliases,
   tasks,
 } from './tables.js';
-import { performance } from 'node:perf_hooks';
 import { elementVerification } from '../exploration/verification.js';
 import { atomicJson, within } from '../utilities/files.js';
-import { canonical, integer, optionalText, parsed, strings, uid, type Fields } from '../utilities/values.js';
+import { canonical, optionalText, parsed, strings, uid, type Fields } from '../utilities/values.js';
 import { redact } from '../utilities/redaction.js';
 
-export interface TraceIds {
-  span_id?: string | null;
-  parent_span_id?: string | null;
-  request_id?: string | null;
-  event_id?: string | null;
-}
+export type { TraceIds } from './trace-writer.js';
 
 type StorageMethod = ContractMap['kernel-command']['method'];
 export type Event = ContractMap['trace'] & { seq: number };
@@ -47,6 +45,9 @@ function subject(task: Fields): string {
 }
 
 export class Store {
+  private readonly trace: TraceWriter;
+  private readonly ledger: ActionLedger;
+  private readonly runState: RunState;
   private readonly deviceReservations: DeviceReservations;
 
   get reservations(): Omit<DeviceReservations, 'reserve' | 'release'> {
@@ -75,77 +76,57 @@ export class Store {
   get eventRecords(): Omit<EventRepository, 'append'> {
     return this.eventRepository;
   }
-  private readonly segments = new Map<
-    string,
-    { span: string; started: number; payload: ContractMap['execution-segment'] }
-  >();
-
   constructor(readonly root: string) {
     this.databaseOwner = new Database(join(root, 'var'));
     this.deviceReservations = new DeviceReservations(this, this.orm);
     this.actionRepository = new ActionRepository(this.orm);
     this.eventRepository = new EventRepository(this.orm);
+    this.trace = new TraceWriter(this, this.databaseOwner, this.eventRepository);
+    this.ledger = new ActionLedger(this, this.actionRepository);
+    this.runState = new RunState(this, this.orm);
     this.exploration = new ExplorationRepository(this.orm);
     this.workflows = new WorkflowRepository(this.orm);
     this.taskRecords = new TaskRepository(this.orm);
   }
 
   segmentSpan(runId: string): string | null {
-    return this.segments.get(runId)?.span ?? null;
+    return this.trace.segmentSpan(runId);
   }
 
   beginSegment(runId: string): void {
-    if (this.segments.has(runId)) throw new FrameworkError(ErrorCode.RUN_BUSY);
-    const previous = this.events(runId, { kinds: ['execution.segment.started'], limit: 1 }).at(-1);
-    if (previous?.span_id) {
-      const endings = this.events(runId, {
-        kinds: ['execution.segment.finished', 'execution.segment.incomplete'],
-        span: previous.span_id,
-        limit: 1,
-      });
-      if (!endings.length) {
-        const interrupted = decode('execution-segment', {
-          ...previous.payload,
-          status: 'unknown',
-          duration_ms: null,
-          error: { code: ErrorCode.PREVIOUS_PROCESS_EXITED },
-        });
-        this.event(runId, 'execution.segment.incomplete', object(interrupted), {
-          span_id: previous.span_id,
-        });
-      }
-    }
-    const payload = decode('execution-segment', {
-      capability: 'workflow.attempt',
-      attempt_id: uid('attempt'),
-      previous_span_id: previous?.span_id ?? null,
-      status: 'running',
-      duration_ms: null,
-    });
-    const span = uid('span');
-    this.event(runId, 'execution.segment.started', object(payload), { span_id: span });
-    this.segments.set(runId, { span, started: performance.now(), payload });
+    this.trace.beginSegment(runId);
   }
 
   finishSegment(runId: string): void {
-    const segment = this.segments.get(runId);
-    if (!segment) return;
-    try {
-      const payload = decode('execution-segment', {
-        ...segment.payload,
-        status: this.run(runId)['status'],
-        duration_ms: Math.round(performance.now() - segment.started),
-      });
-      this.event(runId, 'execution.segment.finished', object(payload), { span_id: segment.span });
-    } finally {
-      this.segments.delete(runId);
-    }
+    this.trace.finishSegment(runId);
+  }
+
+  artifact(runId: string, reference: string, value: unknown): string {
+    return this.trace.artifact(runId, reference, value);
+  }
+
+  health(runId: string, force = false): void {
+    this.trace.health(runId, force);
+  }
+
+  event(runId: string, kind: string, payload: Fields, ids: TraceIds = {}): Fields {
+    return this.trace.event(runId, kind, payload, ids);
+  }
+
+  eventBatch(runId: string, value: unknown, ids: TraceIds): void {
+    this.trace.eventBatch(runId, value, ids);
+  }
+
+  latestAction(runId: string): Fields | null {
+    return this.ledger.latestAction(runId);
+  }
+
+  deviceAction(runId: string, actionId: string): Fields | null {
+    return this.ledger.deviceAction(runId, actionId);
   }
 
   run(runId: string): Fields {
-    const run = this.orm.select().from(runs).where(eq(runs.id, runId)).get();
-    if (!run) throw new FrameworkError(ErrorCode.NOT_FOUND, 'Execution not found');
-    return run;
+    return this.runState.get(runId);
   }
 
   input(runId: string): Fields {
@@ -290,116 +271,6 @@ export class Store {
     return existsSync(legacy) ? legacy : current;
   }
 
-  artifact(runId: string, reference: string, value: unknown): string {
-    const started = performance.now();
-    let failed = true;
-    try {
-      const directory = this.runDirectory(runId);
-      mkdirSync(directory, { recursive: true });
-      const path = within(directory, reference);
-      atomicJson(path, redact(value));
-      failed = false;
-      return relative(directory, path).replaceAll('\\', '/');
-    } catch (error) {
-      this.database.failure ??= new FrameworkError(ErrorCode.TRACE_UNAVAILABLE, undefined, false, {
-        cause: error,
-      });
-      throw this.database.failure;
-    } finally {
-      this.database.health.record('artifact_write', started, failed);
-    }
-  }
-
-  health(runId: string, force = false): void {
-    if (this.database.failure) return;
-    const snapshot = this.database.health.snapshot(this.database.directory, force);
-    if (snapshot) this.event(runId, 'trace.writer.health', object(snapshot));
-  }
-
-  event(runId: string, kind: string, payload: Fields, ids: TraceIds = {}): Fields {
-    return this.database.transaction(() => {
-      const taskId = this.run(runId)['task_id'];
-      const started = performance.now();
-      let failed = true;
-      let encoded: string | undefined;
-      let event: Fields;
-      try {
-        event = {
-          event_id: ids.event_id || uid('evt'),
-          task_id: taskId,
-          run_id: runId,
-          span_id: ids.span_id ?? null,
-          parent_span_id:
-            ids.parent_span_id ??
-            (ids.span_id && ids.span_id !== this.segmentSpan(runId)
-              ? this.segmentSpan(runId)
-              : null),
-          request_id: ids.request_id ?? null,
-          kind,
-          timestamp: new Date().toISOString(),
-          payload: redact(payload),
-        };
-        encoded = JSON.stringify(event);
-        failed = false;
-      } finally {
-        this.database.health.record(
-          'event_encode',
-          started,
-          failed,
-          encoded === undefined ? null : Buffer.byteLength(encoded),
-        );
-      }
-      const previous = this.eventRecords.byId(text(event['event_id']));
-      if (previous) {
-        const old = parsed(previous['data']);
-        const comparable = { ...event, timestamp: old['timestamp'] };
-        if (canonical(old) !== canonical(comparable))
-          throw new FrameworkError(ErrorCode.EVENT_ID_CONFLICT);
-        return old;
-      }
-      const row = {
-        event_id: text(event['event_id']),
-        run_id: runId,
-        span_id: ids.span_id ?? null,
-        kind,
-        data: encoded,
-      };
-      this.eventRepository.append(row);
-      return event;
-    });
-  }
-
-  eventBatch(runId: string, value: unknown, ids: TraceIds): void {
-    const entries = decode('plugin-event-batch', value);
-    this.database.transaction(() => {
-      for (const entry of entries) {
-        this.event(runId, entry.kind, object(entry.payload), { ...ids, event_id: entry.event_id });
-      }
-    });
-  }
-
-  latestAction(runId: string): Fields | null {
-    const task = this.input(runId);
-    const apkKey = `${String(task['source_run'])}:${String(task['apk_index'])}`;
-    const row = this.actionRecords.latest(apkKey, task['kind'] === 'gameplay');
-    if (!row) return null;
-    return this.actionReceipt(text(row.run_id), text(row.action_id), row);
-  }
-
-  deviceAction(runId: string, actionId: string): Fields | null {
-    const row = this.actionRecords.byId(runId, actionId);
-    return row ? this.actionReceipt(runId, actionId, row) : null;
-  }
-
-  private actionReceipt(
-    runId: string, actionId: string, row: { status: string | null; result: string | null },
-  ): Fields {
-    const receipt = {
-      ...parsed(row.result), run_id: runId, action_id: actionId, status: text(row.status),
-    };
-    return receipt;
-  }
-
   checkCleanup(): void {
     if (existsSync(join(this.root, 'var/cleanup/pending.json')))
       throw new FrameworkError(ErrorCode.CLEANUP_PENDING);
@@ -480,152 +351,9 @@ export class Store {
     const source = spec['prepared_run'] ?? spec['source_run'];
     if (source && this.run(text(source))['task_id'] !== taskId)
       throw new FrameworkError(ErrorCode.INVALID_STATE, 'Execution source belongs to another task');
-    const directory = within(join(this.root, 'var'), `tasks/${taskId}/executions`);
-    mkdirSync(directory, { recursive: true });
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const runId = uid('run');
-      const path = within(directory, runId);
-      if (
-        this.orm.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).get() ||
-        existsSync(path)
-      )
-        continue;
-      mkdirSync(path);
-      const timestamp = new Date().toISOString();
-      const mode = text(params['mode']);
-      const row = {
-        id: runId,
-        task_id: taskId,
-        mode,
-        status: 'queued',
-        stage: 'intake',
-        created_at: timestamp,
-        updated_at: timestamp,
-      };
-      this.orm.insert(runs).values(row).run();
-      this.orm
-        .insert(runInputs)
-        .values({ run_id: runId, spec: JSON.stringify(spec) })
-        .run();
-      this.event(runId, 'run.created', { mode, name: subject(spec) });
-      this.writeTask(taskId);
-      return runId;
-    }
-    throw new FrameworkError(ErrorCode.RUN_ID_COLLISION);
-  }
-
-  private transition(runId: string, params: Fields): void {
-    const run = this.run(runId);
-    const status = text(params['status']);
-    const stage = optionalText(params['stage']) || text(run['stage']);
-    const allowed: Record<string, string[]> = {
-      queued: ['running', 'cancelled', 'blocked'],
-      running: ['running', 'blocked', 'failed', 'succeeded', 'cancelled'],
-      blocked: ['running', 'cancelled', 'blocked'],
-      failed: [],
-      succeeded: [],
-      cancelled: [],
-    };
-    if (!allowed[text(run['status'])]?.includes(status)) {
-      if (status === run['status']) return;
-      throw new FrameworkError(
-        ErrorCode.INVALID_STATE,
-        `Cannot change ${text(run['status'])} to ${status}`,
-      );
-    }
-    const state = this.event(runId, 'run.state', {
-      from: run['status'],
-      to: status,
-      stage,
-      reason: params['reason'] ?? null,
-    });
-    const update = { status, stage, updated_at: new Date().toISOString() };
-    this.orm.update(runs).set(update).where(eq(runs.id, runId)).run();
-    if (['blocked', 'failed', 'succeeded', 'cancelled'].includes(status)) {
-      const request = {
-        request_id: uid('report'),
-        state_event_id: state['event_id'],
-        business_status: status,
-      };
-      this.event(runId, 'report.requested', request);
-    }
-  }
-
-  private beginAction(runId: string, params: Fields): string {
-    const run = this.run(runId);
-    if (run['status'] !== 'running') throw new FrameworkError(ErrorCode.INVALID_STATE);
-    if (run['cancel_requested']) throw new FrameworkError(ErrorCode.CANCELLED);
-    const instance = text(params['instance_id']);
-    const capability = text(params['capability']);
-    const reservedApk = this.reservations.reservedApk(instance);
-    const task = this.input(runId);
-    const apkKey = `${String(task['source_run'])}:${String(task['apk_index'])}`;
-    if (reservedApk !== apkKey || !['device_preparation', 'gameplay'].includes(text(task['kind'])))
-      throw new FrameworkError(ErrorCode.DEVICE_BINDING_CONFLICT);
-    const count = this.actionRecords.total(runId);
-    if (params['max_actions'] != null && count >= integer(params['max_actions']))
-      throw new FrameworkError(ErrorCode.BUDGET_EXHAUSTED);
-    const pending = this.actionRecords.hasUnresolvedForWorkspace(instance, apkKey);
-    if (pending)
-      throw new FrameworkError(
-        capability === 'device.install'
-          ? ErrorCode.DEVICE_INSTALL_UNKNOWN
-          : ErrorCode.ACTION_ALREADY_DISPATCHED,
-      );
-    const actionId = uid('action');
-    const spanId = text(params['span_id']);
-    const details = {
-      capability,
-      input_ref: text(params['input_ref']),
-      instance_id: instance,
-      span_id: spanId,
-    };
-    const action = {
-      run_id: runId,
-      action_id: actionId,
-      status: 'prepared',
-      result: JSON.stringify(details),
-    };
-    this.actionRepository.insert(action);
-    this.event(runId, 'action.intent', { action_id: actionId, ...details }, { span_id: spanId });
-    return actionId;
-  }
-
-  private action(runId: string, params: Fields, dispatch: boolean): void {
-    const actionId = text(params['action_id']);
-    const row = this.actionRecords.byId(runId, actionId);
-    if (!row) throw new FrameworkError(ErrorCode.INVALID_STATE);
-    const previous = text(row['status']);
-    const details = parsed(row['result']);
-    if (dispatch) {
-      const run = this.run(runId);
-      if (run['status'] !== 'running') throw new FrameworkError(ErrorCode.INVALID_STATE);
-      if (run['cancel_requested']) throw new FrameworkError(ErrorCode.CANCELLED);
-      if (previous !== 'prepared') throw new FrameworkError(ErrorCode.INVALID_STATE);
-      this.actionRepository.update(runId, actionId, 'unknown');
-      this.event(
-        runId,
-        'action.dispatched',
-        { action_id: actionId, ...details },
-        { span_id: text(details['span_id']) },
-      );
-      return;
-    }
-    const status = text(params['status']);
-    if (
-      !['executed', 'rejected', 'verified', 'reconciled'].includes(status) ||
-      !['prepared', 'unknown', 'executed'].includes(previous) ||
-      (previous === 'prepared' && status !== 'rejected')
-    )
-      throw new FrameworkError(ErrorCode.INVALID_STATE);
-    const result = { ...details, result: redact(params['result']) };
-    this.actionRepository.update(runId, actionId, status, JSON.stringify(result));
-    this.event(
-      runId,
-      'action.result',
-      { action_id: actionId, from: previous, status, ...result },
-      { span_id: text(details['span_id']) },
-    );
+    const runId = this.runState.create(taskId, spec, params['mode'], subject(spec));
+    this.writeTask(taskId);
+    return runId;
   }
 
   command(method: StorageMethod, params: Fields): unknown {
@@ -633,6 +361,7 @@ export class Store {
     return this.accept(request);
   }
 
+  /** Validate a command and keep all its writes on the same connection and transaction. */
   accept(value: unknown): unknown {
     const command = decode('kernel-command', value);
     const method = command.method;
@@ -663,7 +392,7 @@ export class Store {
           this.eventBatch(runId, params['entries'], ids);
           break;
         case 'transition':
-          this.transition(runId, params);
+          this.runState.transition(runId, params);
           break;
         case 'save_session': {
           const role = text(params['role']);
@@ -681,10 +410,7 @@ export class Store {
           break;
         }
         case 'cancel':
-          if (!['succeeded', 'failed', 'cancelled'].includes(text(this.run(runId)['status']))) {
-            this.orm.update(runs).set({ cancel_requested: 1 }).where(eq(runs.id, runId)).run();
-            this.event(runId, 'run.cancel_requested', {});
-          }
+          this.runState.cancel(runId);
           break;
         case 'supplement': {
           const value = text(params['text']);
@@ -693,7 +419,7 @@ export class Store {
           const run = this.run(runId);
           if (run['mode'] === 'preprocessing')
             throw new FrameworkError(ErrorCode.APK_INPUT_REQUIRED);
-          if (run['status'] !== 'blocked') throw new FrameworkError(ErrorCode.INVALID_STATE);
+          if (run['status'] !== RunStatus.Blocked) throw new FrameworkError(ErrorCode.INVALID_STATE);
           if (
             run['mode'] === 'intake' &&
             this.eventRecords.hasKind(runId, 'intake.accepted')
@@ -707,12 +433,12 @@ export class Store {
         case 'release_device':
           return this.deviceReservations.release(runId, params['apply'] === true);
         case 'begin_device_action':
-          return this.beginAction(runId, params);
+          return this.ledger.begin(runId, params);
         case 'dispatch_device_action':
-          this.action(runId, params, true);
+          this.ledger.dispatch(runId, params);
           break;
         case 'finish_device_action':
-          this.action(runId, params, false);
+          this.ledger.finish(runId, params);
           break;
         case 'checkpoint': {
           const key = text(params['workspace_key']);

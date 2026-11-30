@@ -66,4 +66,4 @@ export const blockedErrors = new Set<ErrorCode>([
   ErrorCode.DISK_BUDGET_EXCEEDED,
 ]);
 
-export const settledStatuses = new Set(['succeeded', 'failed', 'cancelled', 'blocked']);
+export { settledRunStatuses as settledStatuses } from '../storage/ledger-states.js';

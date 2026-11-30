@@ -11,6 +11,10 @@
   focused functions. Use named constants for business rules, defaults and messages, and enums
   for shared states and discriminators. For wire values, keep the contract authoritative and
   preserve serialized values across refactors.
+- Document core business operations in plain English. Start with one sentence describing the
+  responsibility, then explain why an invariant, ordering constraint or failure rule matters.
+  Put shared requirements near the owning class or method. Leave straightforward helpers and
+  self-explanatory steps uncommented.
 - Put implementations in explicitly named modules, not __init__.py. Keep the root package initializer
   for version metadata; internal directories use implicit namespace packages and explicit imports.
   Group report renderers under reporting/ and HTML/CSS/JavaScript resources under reporting/web/.

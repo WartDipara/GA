@@ -3,7 +3,7 @@ import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite';
 import { insertionOrder, jsonField } from './sqlite-expressions.js';
 import { actions, deviceBindings, runInputs, runs } from './tables.js';
 
-const pending = ['prepared', 'unknown', 'executed'];
+import { ActionStatus, unresolvedActionStatuses } from './ledger-states.js';
 const instance = jsonField(actions.result, '$.instance_id');
 const sourceRun = jsonField(runInputs.spec, '$.source_run');
 const apkIndex = jsonField(runInputs.spec, '$.apk_index');
@@ -41,7 +41,7 @@ export class ActionRepository {
       .select(reference)
       .from(actions)
       .innerJoin(runInputs, eq(runInputs.run_id, actions.run_id))
-      .where(and(eq(instance, instanceId), eq(apk, apkKey), inArray(actions.status, pending)));
+      .where(and(eq(instance, instanceId), eq(apk, apkKey), inArray(actions.status, unresolvedActionStatuses)));
   }
 
   unresolvedForWorkspace(instanceId: string, apkKey: string) {
@@ -56,7 +56,7 @@ export class ActionRepository {
     return this.db
       .select({ action_id: actions.action_id, status: actions.status })
       .from(actions)
-      .where(and(eq(actions.run_id, runId), inArray(actions.status, pending)))
+      .where(and(eq(actions.run_id, runId), inArray(actions.status, unresolvedActionStatuses)))
       .orderBy(insertionOrder(actions))
       .all();
   }
@@ -66,7 +66,7 @@ export class ActionRepository {
       this.db
         .select({ action_id: actions.action_id })
         .from(actions)
-        .where(and(eq(actions.run_id, runId), eq(actions.status, 'unknown')))
+        .where(and(eq(actions.run_id, runId), eq(actions.status, ActionStatus.Unknown)))
         .limit(1)
         .get(),
     );

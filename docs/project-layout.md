@@ -12,8 +12,18 @@ skills/<skill>/                 Shared runtime AI instructions and reference mat
 tools/                          Maintained build and contract-generation tools
 apps/control-plane/src/
   service.ts                    TypeScript execution service
-  kernel/                       Plugin host and device authorization
-  storage/                      Sole SQLite writer, event persistence and domain repositories
+  kernel/
+    host.ts                     Public entry point for capability calls and device actions
+    capability-authorization.ts Capability admission and durable dispatch checks
+    plugin-process.ts           One plugin process and its JSON-RPC transport per attempt
+    plugin-requests.ts          Child RPC requests within the owning call scope
+    call-retries.ts              Retry eligibility, deadlines and attempt correlation
+    host-trace.ts                Capability call evidence and write-failure propagation
+  storage/
+    store.ts                    Command validation and the sole SQLite writer transaction
+    run-state.ts                Execution state transitions and report requests
+    action-ledger.ts            Device intent, dispatch and outcome transitions
+    trace-writer.ts             Durable trace, execution segments and artifacts
   workflow/                     Batch scheduler, lifecycle and recovery
   gameplay/
     perception.ts               Observation sampling and low-cost visual facts
@@ -78,6 +88,12 @@ Stateful workflow components own their dependencies and transitions. Repositorie
 within the single writer. Device reservation policy lives in `storage/device-reservations.ts`.
 Protocol schemas define serialized values. Domain enums and named constants make those values and
 their local decision rules explicit at call sites.
+
+The plugin host checks authorization before invoking a capability. A device dispatch commits its
+ledger transition before the plugin receives an acknowledgement. The retry policy repeats only
+non-mutating capabilities declared safe to retry. The previous plugin process is drained before
+another attempt starts. Run transitions and their report requests share a transaction, as do
+action transitions and their trace events.
 
 Report rendering is separate from event collection and device authority. Source templates, CSS and
 JavaScript stay together under `reporting/web/`; exported HTML lives under the selected execution's
