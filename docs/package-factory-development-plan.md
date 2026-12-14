@@ -3,7 +3,10 @@
 This document specifies the target design and implementation order. Features described here
 require implementation and acceptance evidence before they can be advertised as available.
 
-The initial catalog commands are documented in [APK preprocessing](preprocessing.md#artifact-catalog).
+The [workflow](workflow.md#package-routing) installs original APKs by default. The optional factory
+route currently inspects the source and consumes explicitly linked, startup-accepted replacements
+through the [artifact catalog](preprocessing.md#artifact-catalog). Automatic analysis, Hook builds
+and probe acceptance remain future work. The design below describes the factory route.
 
 ## Goals and scope
 
@@ -27,8 +30,11 @@ instance. The first release does not require different services or simultaneous 
 
 ```mermaid
 flowchart LR
+    A["Acquire and validate APK"] --> Route{"Factory enabled?"}
+    Route -->|"No"| G
+    Route -->|"Yes"| B
     subgraph Factory["Package Factory"]
-        A["Acquire source APK"] --> B["Identify engine and select adapter"]
+        B["Identify engine and select adapter"]
         B --> C["Analyze with IDA and validate the observation plan"]
         C --> D["Build and verify the candidate on a device"]
         D -->|"Accepted for a declared scope"| E["Publish immutable artifact"]

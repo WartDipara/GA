@@ -21,6 +21,10 @@ def run_subject(task):
     return task.get("target") or "task"
 
 
+def workspace_key(task):
+    return f"{task['source_run']}:{task['apk_index']}"
+
+
 class Store:
     """Read-only projections with writes delegated to the TypeScript kernel."""
 
@@ -79,10 +83,12 @@ class Store:
         if self.writer is not None:
             self.writer.close()
 
-    def publish_artifact(self, run_id, issue_id=None):
+    def publish_artifact(self, run_id, issue_id=None, original=None):
         request = {"run_id": run_id}
         if issue_id is not None:
             request["issue_id"] = issue_id
+        if original is not None:
+            request["original"] = original
         return self._write("artifact_publish", **request)
 
     def list_artifacts(self, target=None, before=None):
@@ -314,13 +320,13 @@ class Store:
         ]
         return action_ids
 
-    def reserve_device(self, run_id, instance_index, instance_id, apk_key, *, installed_target):
+    def reserve_device(self, run_id, instance_index, instance_id, *, installed_target):
         self._write(
             "reserve_device",
             run_id=run_id,
             instance_id=instance_id,
             instance_index=instance_index,
-            apk_key=apk_key,
+            apk_key=workspace_key(self.run_task(run_id)),
             installed_target=installed_target,
         )
 
@@ -345,7 +351,7 @@ class Store:
 
     def latest_device_action(self, run_id):
         task = self.run_task(run_id)
-        apk_key = f"{task.get('source_run')}:{task.get('apk_index')}"
+        apk_key = workspace_key(task)
         parameters = {"apk_key": apk_key, "execution_kind": task.get("kind")}
         row = self.db.execute(read_query("latest-device-action"), parameters).fetchone()
         if row is None:

@@ -40,6 +40,35 @@ with the same package name, verifies its absence, then installs the downloaded A
 local app data; a resumed verified installation is retained. Completing the selected goal does not
 establish whole-game coverage or battle settlement.
 
+## Package routing
+
+The default route installs the original APK. It keeps archive checks, AAPT2 metadata, file
+identity, storage admission and device safeguards. It skips engine inventory, native analysis
+and factory publication. Use `--package-factory` or `--no-package-factory` to override the
+configured default for a new workflow. The resolved choice is part of the submitted input.
+Resume and new batches retain it. Older submissions without the field use the original route.
+
+The factory route inserts a per-APK `factory` stage before `environment` and `prepare`. A composition
+without installation remains unchanged. The stage checks the original bytes, records engine
+and ABI evidence, then selects the newest available [accepted replacement](preprocessing.md#artifact-catalog)
+for that exact preprocessing run, index and instance. Missing output blocks the workflow before
+installation. Other APKs follow the normal stop-on-block policy. No Hook builder ships with this
+release. An operator can prepare and publish a separate build under the same task while the
+workflow is blocked, then resume the parent. A successful selection pins its revision across
+resume and continuation. Isolation blocks reuse of the selection. Start a fresh workflow for
+a different selection.
+
+The installable APK owns the device reservation and action history. Each replacement has its
+own preprocessing item. Republishing the same file keeps outstanding actions attached to that
+workspace. Gameplay checks the installed fingerprint and records progress by task, device, APK
+hash and credential profile. Startup acceptance permits attempting another goal. Only evidence
+from that goal can establish success.
+
+Device process, foreground, screen safety and action checks apply on both routes. Process-scoped
+log collection runs when the pinned provider offers `device.logs`. Gameplay records its monitoring
+configuration in the trace and outcome report. Neither route currently enables engine events.
+An unsupported stream produces no missing-event alarm or factory issue.
+
 ## Composition
 
 `apps/control-plane/src/workflow/assembly.ts` owns the runtime composition. Each `Stage` declares
@@ -53,6 +82,7 @@ The default composition is stored in `config/application.toml`:
 
 ```toml
 [workflow]
+enable_package_factory = false
 stages = ["preprocess", "environment", "prepare", "launch", "play", "report"]
 ```
 

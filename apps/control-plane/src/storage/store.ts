@@ -311,7 +311,13 @@ export class Store {
         .where(eq(tasks.submission_key, key))
         .get();
       if (previous) {
-        if (canonical(parsed(previous['spec'])) !== canonical(spec))
+        const prior = object(parsed(previous['spec']));
+        // Before package routing, all workflows implicitly selected the downloaded APK.
+        if (prior['kind'] === 'apk_workflow' && spec['kind'] === 'apk_workflow') {
+          prior['enable_package_factory'] ??= false;
+          spec['enable_package_factory'] ??= false;
+        }
+        if (canonical(prior) !== canonical(spec))
           throw new FrameworkError(ErrorCode.IDEMPOTENCY_CONFLICT);
         const taskId = this.canonicalTask(text(previous['id']));
         this.writeTask(taskId);
@@ -359,7 +365,14 @@ export class Store {
     const runId = this.runState.create(taskId, spec, params['mode'], subject(spec));
     if (typeof spec['artifact_id'] === 'string') {
       const artifact = this.artifacts.available(spec['artifact_id']);
-      const binding = { artifact_id: artifact.artifact_id, rework_issue: artifact.rework_issue ?? null };
+      const binding = {
+        artifact_id: artifact.artifact_id,
+        revision: artifact.revision,
+        sha256: artifact.sha256,
+        original: artifact.original ?? null,
+        accepted_scenario: artifact.scenario,
+        rework_issue: artifact.rework_issue ?? null,
+      };
       this.event(runId, 'artifact.bound', binding);
     }
     this.writeTask(taskId);
@@ -387,7 +400,9 @@ export class Store {
       return this.artifacts.issues(params['before'] === undefined ? null : integer(params['before']));
     return this.database.transaction(() => {
       if (method === 'artifact_publish')
-        return this.artifacts.publish(text(params['run_id']), optionalText(params['issue_id']));
+        return this.artifacts.publish(
+          text(params['run_id']), optionalText(params['issue_id']), params['original'],
+        );
       if (method === 'artifact_isolate') {
         this.artifacts.isolate(text(params['artifact_id']), text(params['reason']));
         return null;

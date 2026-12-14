@@ -72,6 +72,10 @@ For multiple APKs, pass one distinct index per URL in the same order, for exampl
 `npm run game -- 0 1`. Replace the example indices with those reported by `game-auto emulators`.
 The shortcut accepts additional workflow options, such as `npm run game -- 0 --goal explore`.
 
+The default workflow installs the downloaded APK after basic validation. Use
+`--package-factory` to require a [published replacement](docs/workflow.md#package-routing)
+or `--no-package-factory` to override an enabled project setting. Hook builds are pending.
+
 The full workflow command is available for explicit inputs and options:
 
 ```powershell

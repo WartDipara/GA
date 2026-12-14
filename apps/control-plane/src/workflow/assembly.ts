@@ -1,5 +1,13 @@
 import { decode, type ContractMap } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
+import { selectFactoryOutput } from './factory.js';
+import type { Execution } from './execution.js';
+import type { Fields } from '../utilities/values.js';
+
+export interface StageContext {
+  outputs: Fields;
+  apkIndex: number | null;
+}
 
 export interface Stage {
   name: string;
@@ -7,6 +15,9 @@ export interface Stage {
   requires: string[];
   perApk: boolean;
   capabilities: string[];
+  resolve?: (
+    execution: Execution, runId: string, context: StageContext, pinned: string | undefined,
+  ) => Promise<string>;
   revalidation?: 'installation' | 'foreground';
 }
 
@@ -55,6 +66,7 @@ export class WorkflowBuilder {
 
 export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; stages: Stage[] } {
   const task = decode('workflow', value);
+  const useFactory = task.enable_package_factory && task.stages.includes('prepare');
   const modules: Stage[] = [
     {
       name: 'preprocess',
@@ -66,7 +78,7 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
     {
       name: 'environment',
       mode: 'emulators',
-      requires: ['preprocess'],
+      requires: [useFactory ? 'factory' : 'preprocess'],
       perApk: true,
       capabilities: ['emulator.discover'],
     },
@@ -74,7 +86,7 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
       name: 'prepare',
       revalidation: 'installation',
       mode: 'device',
-      requires: ['preprocess', 'environment'],
+      requires: [useFactory ? 'factory' : 'preprocess', 'environment'],
       perApk: true,
       capabilities: ['emulator.session', 'device.inspect', 'device.uninstall', 'device.install'],
     },
@@ -90,7 +102,6 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
         'device.runtime',
         'device.capture',
         'device.execute',
-        'device.logs',
         'credential.prepare',
       ],
     },
@@ -114,6 +125,16 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
   for (const name of task.stages) {
     const stage = registered.get(name);
     if (!stage) throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, `Unknown stage: ${name}`);
+    if (stage.name === 'environment' && useFactory) {
+      builder.add({
+        name: 'factory',
+        mode: null,
+        requires: ['preprocess'],
+        perApk: true,
+        capabilities: [],
+        resolve: selectFactoryOutput,
+      });
+    }
     builder.add(stage);
   }
   const stages = builder.build();

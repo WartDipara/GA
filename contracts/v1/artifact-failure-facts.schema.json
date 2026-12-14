@@ -9,6 +9,12 @@
     "state_event_id": { "type": "string", "minLength": 1 },
     "status": { "enum": ["failed", "blocked"] },
     "scenario": { "const": "activate-game" },
+    "requested_goal": {
+      "enum": [
+        "install", "activate-game", "capture", "return-to-game", "routine",
+        "login-and-interact", "explore", "advance-battle"
+      ]
+    },
     "expected_result": { "type": "string", "minLength": 1 },
     "reproduction_refs": { "$ref": "#/$defs/references" },
     "reproduction_steps": {

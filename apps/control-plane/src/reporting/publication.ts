@@ -47,6 +47,10 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
       scope: 'Package-scoped lifecycle; emulator remains running',
     },
     reason: states.at(-1)?.payload['reason'] ?? null,
+    package_binding: store.events(runId, { kinds: ['artifact.bound'], limit: 1 }).at(-1)?.payload ?? null,
+    monitoring: store.events(runId, {
+      kinds: ['gameplay.monitoring.configured'], limit: 1,
+    }).at(-1)?.payload ?? null,
     factory_feedback: fault,
     recent_call_failures: store.events(runId, {
       kinds: ['call.failed', 'call.incomplete'],
@@ -93,7 +97,12 @@ function workflow(execution: Execution, runId: string, snapshot: Fields): void {
   }
   for (const step of steps.values())
     if (step['child_run']) step['child_status'] = store.run(text(step['child_run']))['status'];
-  const report = { run_id: runId, steps: [...steps.values()], snapshot };
+  const report = {
+    run_id: runId,
+    enable_package_factory: store.input(runId)['enable_package_factory'] ?? false,
+    steps: [...steps.values()],
+    snapshot,
+  };
   atomicJson(join(store.runDirectory(runId), 'reports/workflow.json'), report);
 }
 

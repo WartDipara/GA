@@ -53,7 +53,8 @@ export function artifactFailureReport(store: Store, runId: string, stateId?: str
     ['Occurrence rate', 'Comparable attempts have not been established'],
   ]);
   const environment = description([
-    ['Scenario', facts.scenario], ['Device provider', 'MuMu'],
+    ['Accepted scenario', facts.scenario],
+    ['Requested goal', facts.requested_goal ?? 'Unrecorded'], ['Device provider', 'MuMu'],
     ['Instance index', facts.device.instance_index], ['Instance ID', facts.device.instance_id],
     ['Artifact', facts.artifact_id], ['Factory revision', facts.revision],
     ['App version', facts.app_version], ['App version code', facts.app_version_code],

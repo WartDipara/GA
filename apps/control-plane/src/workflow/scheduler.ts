@@ -2,20 +2,16 @@ import { performance } from 'node:perf_hooks';
 import { object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError, frameworkError } from '@game-automation/contracts/errors';
 import { canonical, strings, uid, type Fields } from '../utilities/values.js';
-import { buildWorkflow, type Stage } from './assembly.js';
+import { buildWorkflow, type Stage, type StageContext } from './assembly.js';
 import { verifyWorkflowDevices } from './device-preflight.js';
 import type { Execution } from './execution.js';
 import { revalidateDeviceStage } from './revalidation.js';
 import { isScreenSafetyError } from './state-policy.js';
 
-interface Context {
-  outputs: Fields;
-  apkIndex: number | null;
-}
-
 export class Scheduler {
   private readonly children: Map<string, string>;
   private readonly previousChildren = new Map<string, string>();
+  private readonly selections = new Map<string, string>();
   private readonly completed = new Set<string>();
   private readonly invalidated: Set<string>;
 
@@ -38,11 +34,12 @@ export class Scheduler {
         canonical(store.input(previous)) !== canonical(task)
       )
         throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Continuation input differs');
+      this.restoreSelections(previous);
       this.previousChildren = this.stageChildren(previous);
       for (const [key, child] of this.previousChildren)
         if (this.invalidated.has(child)) this.previousChildren.delete(key);
     }
-    for (const event of store.events(runId, { kinds: ['workflow.stage.completed'] })) {
+    for (const event of this.restoreSelections(runId)) {
       if (!this.invalidated.has(String(event.payload['child_run'])))
         this.completed.add(text(event.payload['key']));
     }
@@ -61,6 +58,16 @@ export class Scheduler {
           { span_id: span, parent_span_id: event.parent_span_id, request_id: event.request_id },
         );
     }
+  }
+
+  /** A resumed stage must keep its selected revision even if the catalog has advanced. */
+  private restoreSelections(runId: string) {
+    const events = this.execution.store.events(runId, { kinds: ['workflow.stage.completed'] });
+    for (const { payload } of events) {
+      if (typeof payload['selection'] === 'string')
+        this.selections.set(text(payload['key']), payload['selection']);
+    }
+    return events;
   }
 
   private invalidatedChildren(runId: string): Set<string> {
@@ -107,7 +114,7 @@ export class Scheduler {
     return children;
   }
 
-  private async step(stage: Stage, context: Context): Promise<void> {
+  private async step(stage: Stage, context: StageContext): Promise<void> {
     const { store } = this.execution;
     this.execution.check(this.runId);
     const key = stage.perApk ? `apk:${String(context.apkIndex)}:${stage.name}` : stage.name;
@@ -120,7 +127,7 @@ export class Scheduler {
           ErrorCode.WORKFLOW_INVALID,
           'Completed stage has no successful bound execution',
         );
-      if (!stage.revalidation) {
+      if (!stage.revalidation && !stage.resolve) {
         context.outputs[stage.name] = child;
         return;
       }
@@ -139,7 +146,11 @@ export class Scheduler {
     let recovered = false;
     let revalidated = false;
     try {
-      if (stage.mode === null)
+      if (stage.resolve) {
+        const selection = await stage.resolve(this.execution, this.runId, context, this.selections.get(key));
+        payload['selection'] = selection;
+        this.selections.set(key, selection);
+      } else if (stage.mode === null)
         store.event(this.runId, 'workflow.report.requested', {
           publication: 'after_business_outcome',
         });
@@ -234,11 +245,11 @@ export class Scheduler {
       payload['status'] = 'succeeded';
       store.event(this.runId, 'workflow.stage.completed', payload, { span_id: span });
       this.completed.add(key);
-      context.outputs[stage.name] = child;
+      context.outputs[stage.name] = payload['selection'] ?? child;
     } catch (error) {
       const failure = frameworkError(error);
       payload['duration_ms'] = Math.round(performance.now() - started);
-      payload['status'] = isScreenSafetyError(failure.code)
+      payload['status'] = isScreenSafetyError(failure.code) || failure.code === ErrorCode.WORKFLOW_BLOCKED
         ? 'blocked'
         : [ErrorCode.CANCELLED, ErrorCode.PREVIOUS_PROCESS_EXITED].includes(failure.code)
           ? 'incomplete'
@@ -257,7 +268,7 @@ export class Scheduler {
         profile: task.credential_profile,
       });
     }
-    const context: Context = { outputs: {}, apkIndex: null };
+    const context: StageContext = { outputs: {}, apkIndex: null };
     const manifest = await this.execution.manifest(this.runId);
     const providers = Object.values(object(manifest['plugins'])).flatMap((plugin) =>
       strings(object(plugin)['capabilities']),
@@ -267,19 +278,21 @@ export class Scheduler {
         if (!providers.includes(capability))
           throw new FrameworkError(ErrorCode.MISSING_CAPABILITY, capability);
       }
-    const plan = { stages: task.stages, instances: task.instances, order: 'apk-list' };
+    const plan = {
+      stages: stages.map((stage) => stage.name),
+      enable_package_factory: task.enable_package_factory ?? false,
+      instances: task.instances,
+      order: 'apk-list',
+    };
     this.execution.store.event(this.runId, 'workflow.plan', plan);
-    if (stages.some((stage) => stage.mode === 'device')) {
-      const previous = this.previousChildren.get('preprocess');
-      const reusable = previous && this.execution.store.run(previous)['status'] === 'succeeded'
-        ? previous : undefined;
-      const source = this.children.get('preprocess') ?? reusable;
+    const device = stages.find((stage) => stage.mode === 'device');
+    if (device) {
       const preparationRuns = task.instances.map((_, index) => {
-        const key = `apk:${index}:prepare`;
+        const key = `apk:${index}:${device.name}`;
         return this.children.get(key) ?? this.previousChildren.get(key);
       });
       await verifyWorkflowDevices(
-        this.execution, this.runId, manifest, task.instances, source, preparationRuns,
+        this.execution, this.runId, manifest, task.instances, preparationRuns,
       );
     }
     let index = 0;
@@ -295,7 +308,7 @@ export class Scheduler {
       let end = index;
       while (stages[end]?.perApk) end++;
       for (let apkIndex = 0; apkIndex < task.source_ids.length; apkIndex++) {
-        const item: Context = { outputs: { ...context.outputs }, apkIndex };
+        const item: StageContext = { outputs: { ...context.outputs }, apkIndex };
         try {
           for (const next of stages.slice(index, end)) await this.step(next, item);
         } catch (error) {

@@ -4,8 +4,9 @@ from dataclasses import dataclass
 
 from game_automation.errors import ErrorCode, FrameworkError
 
-from .device import preparation_task
+from .factory_engine import inspect_engine
 from .gameplay import gameplay_task
+from .test_package import preparation_task
 
 
 @dataclass(frozen=True)
@@ -31,13 +32,23 @@ def environment_input(context):
     return task
 
 
+def factory_input(context):
+    return inspect_engine(context.store, context.outputs["preprocess"], context.apk_index)
+
+
 def preparation_input(context):
+    artifact_id = None
+    if context.task.get("enable_package_factory"):
+        artifact_id = context.outputs.get("factory")
+        if not artifact_id:
+            raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED, "Factory output is missing")
     return preparation_task(
         context.store,
         context.outputs["preprocess"],
         context.apk_index,
         context.task["instances"][context.apk_index],
         context.task["adopt_existing"],
+        artifact_id=artifact_id,
     )
 
 
@@ -62,6 +73,7 @@ def play_input(context):
 _INPUT_BUILDERS = {
     "preprocess": preprocessing_input,
     "environment": environment_input,
+    "factory": factory_input,
     "prepare": preparation_input,
     "launch": launch_input,
     "play": play_input,

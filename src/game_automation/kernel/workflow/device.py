@@ -22,22 +22,6 @@ def device_session_request(instance_index, command_timeout_seconds):
     return request
 
 
-def preparation_task(store, source_run, index, instance_index, adopt_existing=False):
-    if index < 0 or instance_index < 0:
-        raise FrameworkError(ErrorCode.DEVICE_SELECTION_REQUIRED)
-    item = ready_apk(store, source_run, index)
-    task = {
-        "kind": "device_preparation",
-        "target": item["metadata"]["packageName"],
-        "source_run": source_run,
-        "apk_index": index,
-        "instance_index": instance_index,
-        "metadata": item["metadata"],
-        "adopt_existing": adopt_existing,
-    }
-    return task
-
-
 async def device_session(store, run_id, host, manifest, task):
     previous = [
         event["payload"]
@@ -52,7 +36,9 @@ async def device_session(store, run_id, host, manifest, task):
                 source_run = continuations[-1]["payload"]["run_id"]
         if source_run is not None:
             source_task = store.run_task(source_run)
-            identity_fields = ("target", "source_run", "apk_index", "instance_index")
+            identity_fields = (
+                "target", "source_run", "apk_index", "instance_index", "artifact_id"
+            )
             if (
                 store.run(source_run)["task_id"] != store.run(run_id)["task_id"]
                 or any(source_task.get(key) != task.get(key) for key in identity_fields)
@@ -177,13 +163,12 @@ async def prepare_device(store, run_id, host, manifest, task):
         raise FrameworkError(ErrorCode.INVALID_STORAGE_POLICY)
     budget = await asyncio.to_thread(installation_budget, path, metadata, settings["reserve_bytes"])
     session = await device_session(store, run_id, host, manifest, task)
-    apk_key = f"{task['source_run']}:{task['apk_index']}"
     before = await inspect_package(host, session, metadata["packageName"])
     if before["installed"] and task.get("adopt_existing"):
         if before["sha256"] != metadata["sha256"]:
             raise FrameworkError(ErrorCode.DEVICE_PACKAGE_CONFLICT)
     store.reserve_device(
-        run_id, session["instance_index"], session["instance_id"], apk_key,
+        run_id, session["instance_index"], session["instance_id"],
         installed_target=before["installed"],
     )
     previous = store.latest_device_action(run_id)
@@ -279,6 +264,8 @@ async def prepare_device(store, run_id, host, manifest, task):
         "metadata": metadata,
         "installation_verified": True,
     }
+    if "artifact_id" in task:
+        prepared["artifact_id"] = task["artifact_id"]
     reference = host.artifact("reports/device.json", prepared)
     prepared["evidence_ref"] = reference
     host.record("device.prepared", prepared)

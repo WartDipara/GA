@@ -86,6 +86,8 @@ model = "gpt-6.1-terra"
 reasoning_effort = "medium"
 
 [workflow]
+# Require an accepted replacement APK before device preparation.
+enable_package_factory = false
 # Wall-clock limit for the entire workflow or a standalone play execution.
 total_timeout_seconds = 3600
 stages = ["preprocess", "environment", "prepare", "launch", "play", "report"]

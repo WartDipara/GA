@@ -1,3 +1,4 @@
+import { packageWorkspace } from '../kernel/package-identity.js';
 import { decode, object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { Host } from '../kernel/host.js';
@@ -27,7 +28,7 @@ export async function revalidateDeviceStage(
   if (actual.instance_index !== task['instance_index'])
     throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
   if (kind === 'installation') {
-    const apkKey = `${text(task['source_run'])}:${String(task['apk_index'])}`;
+    const apkKey = packageWorkspace(task);
     if (store.reservations.reservedApk(actual.instance_id) !== apkKey) {
       store.event(runId, 'workflow.stage.revalidated', {
         child_run: child, kind, reusable: false, reason: 'reservation-changed',

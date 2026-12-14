@@ -1,3 +1,4 @@
+import { packageWorkspace } from '../kernel/package-identity.js';
 import { object, text } from '@game-automation/contracts';
 import { ErrorCode, frameworkError } from '@game-automation/contracts/errors';
 import { Host } from '../kernel/host.js';
@@ -17,7 +18,7 @@ async function closeGame(
   const bound = store.events(runId, { kinds: ['device.session.bound'], limit: 1 }).at(-1);
   if (!bound) return;
   const instance = text(task['instance_id']);
-  const apkKey = `${String(task['source_run'])}:${String(task['apk_index'])}`;
+  const apkKey = packageWorkspace(task);
   const remaining = execution.deadline.remaining();
   const unresolved = store.actionRecords.unresolvedForWorkspace(instance, apkKey);
   const state = store.events(runId, { kinds: ['run.state'], limit: 1 }).at(-1);

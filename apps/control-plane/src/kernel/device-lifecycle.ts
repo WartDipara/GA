@@ -1,3 +1,4 @@
+import { packageWorkspace } from './package-identity.js';
 import { performance } from 'node:perf_hooks';
 import { decode, object, text, type ContractMap } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError, frameworkError } from '@game-automation/contracts/errors';
@@ -58,7 +59,7 @@ export class DeviceLifecycle {
       input.sha256 !== object(task['metadata'])['sha256'] ||
       input.session.instance_id !== task['instance_id'] ||
       canonical(bound?.payload['request']) !== canonical(input.session) ||
-      apkKey !== `${String(task['source_run'])}:${String(task['apk_index'])}` ||
+      apkKey !== packageWorkspace(task) ||
       (input.operation === LifecycleOperation.Close
         ? !settledRunStatuses.has(state)
         : state !== RunStatus.Running || !previousClose(this.store, this.runId))

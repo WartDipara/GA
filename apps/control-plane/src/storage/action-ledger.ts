@@ -1,3 +1,4 @@
+import { packageWorkspace } from '../kernel/package-identity.js';
 import { text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { redact } from '../utilities/redaction.js';
@@ -22,7 +23,7 @@ export class ActionLedger {
 
   latestAction(runId: string): Fields | null {
     const task = this.store.input(runId);
-    const apkKey = `${String(task['source_run'])}:${String(task['apk_index'])}`;
+    const apkKey = packageWorkspace(task);
     const row = this.repository.latest(apkKey, task['kind'] === 'gameplay');
     if (!row) return null;
     return this.actionReceipt(text(row.run_id), text(row.action_id), row);
@@ -49,7 +50,7 @@ export class ActionLedger {
     const capability = text(params['capability']);
     const reservedApk = this.store.reservations.reservedApk(instance);
     const task = this.store.input(runId);
-    const apkKey = `${String(task['source_run'])}:${String(task['apk_index'])}`;
+    const apkKey = packageWorkspace(task);
     if (reservedApk !== apkKey || !['device_preparation', 'gameplay'].includes(text(task['kind'])))
       throw new FrameworkError(ErrorCode.DEVICE_BINDING_CONFLICT);
     const count = this.repository.total(runId);

@@ -1,3 +1,4 @@
+import { packageWorkspace } from '../kernel/package-identity.js';
 import { readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { decode, object, text } from '@game-automation/contracts';
@@ -239,7 +240,7 @@ export async function play(
     adb_executable: actual.adb_executable,
   };
   if (!previous) store.event(runId, 'device.session.bound', { request: session, session: actual });
-  const apkKey = `${text(task['source_run'])}:${String(task['apk_index'])}`;
+  const apkKey = packageWorkspace(task);
   store.command('reserve_device', {
     run_id: runId,
     instance_id: actual.instance_id,

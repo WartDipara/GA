@@ -16,6 +16,16 @@
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "instance_index": { "type": "integer", "minimum": 0 },
     "instance_id": { "type": "string", "minLength": 1 },
+    "original": {
+      "type": "object",
+      "properties": {
+        "run_id": { "type": "string", "minLength": 1 },
+        "index": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      },
+      "required": ["run_id", "index", "sha256"],
+      "additionalProperties": false
+    },
     "scenario": { "const": "activate-game" }
   },
   "required": [

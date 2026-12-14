@@ -47,6 +47,11 @@ def parser():
     )
     workflow.add_argument("--stages", nargs="+", help="Override the configured stage composition")
     workflow.add_argument("--adopt-existing", action="store_true")
+    workflow.add_argument(
+        "--package-factory",
+        action=argparse.BooleanOptionalAction,
+        help="Require an accepted factory output before installation",
+    )
     workflow.add_argument("--key", help="Idempotency key for submission")
     emulators = commands.add_parser(
         "emulators", help="Discover and inspect existing MuMu instances"
@@ -66,13 +71,22 @@ def parser():
     device.add_argument("--instance", type=int, required=True, help="Dedicated MuMu instance index")
     publish = commands.add_parser("factory-publish", help="Publish a device-accepted APK")
     publish.add_argument("acceptance_run", help="Successful activate-game run")
+    publish.add_argument("--original-run", help="Original APK preprocessing execution")
+    publish.add_argument("--original-index", type=int, help="Original APK index")
     publish.add_argument("--issue", help="Returned issue resolved by this replacement")
+    inventory = commands.add_parser(
+        "factory-inspect-engine", help="Inspect engine and ABI evidence"
+    )
+    inventory.add_argument("--from-run", required=True, help="Preprocessing run ID")
+    inventory.add_argument("--apk-index", type=int, required=True, help="Zero-based APK list index")
     native = commands.add_parser(
         "factory-inspect-native", help="Prepare a verified library for offline native analysis"
     )
     native.add_argument("--from-run", required=True, help="Preprocessing run ID")
     native.add_argument("--apk-index", type=int, required=True, help="Zero-based APK list index")
-    native.add_argument("--abi", required=True, help="Exact Android ABI from preprocessing")
+    native.add_argument(
+        "--abi", required=True, help="Exact Android ABI from factory-inspect-engine"
+    )
     native.add_argument("--library", required=True, help="Exact shared library filename")
     catalog = commands.add_parser("artifacts", help="List available factory artifacts")
     catalog.add_argument("--package", help="Exact Android package name")

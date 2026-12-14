@@ -8,12 +8,12 @@ import tomllib
 from game_automation.cli_output import execution_result, print_json
 from game_automation.contracts import validate
 from game_automation.errors import ErrorCode, FrameworkError
-from game_automation.kernel.workflow.device import preparation_task
 from game_automation.kernel.workflow.gameplay import gameplay_task
 from game_automation.kernel.workflow.intake import read_document
 from game_automation.kernel.workflow.preprocessing import read_batch
 from game_automation.kernel.workflow.runner import execute, new_run
 from game_automation.kernel.workflow.scheduler import workflow_task
+from game_automation.kernel.workflow.test_package import preparation_task
 from game_automation.plugin_sdk.credentials import save_profile
 from game_automation.utilities.files import FileLock
 
@@ -100,24 +100,27 @@ def observe(store, args):
 def prepare_device(store, args):
     if args.instance < 0:
         raise FrameworkError(ErrorCode.DEVICE_SELECTION_REQUIRED)
-    source_run, apk_index = args.from_run, args.apk_index
-    if args.artifact_id:
-        if apk_index is not None:
-            raise FrameworkError(ErrorCode.INVALID_CONTRACT, "--apk-index requires --from-run")
-        artifact = store.available_artifact(args.artifact_id)
-        validate(store.root / "contracts/v1", "published-artifact", artifact)
-        source_run, apk_index = artifact["source_run"], artifact["apk_index"]
-    if apk_index is None:
+    if args.artifact_id and args.apk_index is not None:
+        raise FrameworkError(ErrorCode.INVALID_CONTRACT, "--apk-index requires --from-run")
+    if not args.artifact_id and args.apk_index is None:
         raise FrameworkError(ErrorCode.INVALID_CONTRACT, "--apk-index is required with --from-run")
-    task = preparation_task(store, source_run, apk_index, args.instance, args.adopt_existing)
-    if args.artifact_id:
-        task["artifact_id"] = args.artifact_id
-    task_id = store.run(source_run)["task_id"]
+    task = preparation_task(
+        store, args.from_run, args.apk_index, args.instance, args.adopt_existing,
+        artifact_id=args.artifact_id,
+    )
+    task_id = store.run(task["source_run"])["task_id"]
     return start_execution(store, task_id, "device", task)
 
 
 def publish_artifact(store, args):
-    return store.publish_artifact(args.acceptance_run, args.issue)
+    if (args.original_run is None) != (args.original_index is None):
+        raise FrameworkError(
+            ErrorCode.INVALID_CONTRACT, "Provide both --original-run and --original-index"
+        )
+    original = None
+    if args.original_run is not None:
+        original = {"run_id": args.original_run, "index": args.original_index}
+    return store.publish_artifact(args.acceptance_run, args.issue, original)
 
 
 def list_artifacts(store, args):
@@ -145,6 +148,7 @@ def workflow(store, args):
         args.max_turns,
         args.stages,
         args.adopt_existing,
+        args.package_factory,
     )
     task_id = store.submit(task, args.key)
     return start_execution(store, task_id, "workflow", task, args.input)

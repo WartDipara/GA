@@ -1,4 +1,4 @@
-import { decode, object } from '@game-automation/contracts';
+import { decode, object, text } from '@game-automation/contracts';
 import { RunEvent, RunStatus } from './ledger-states.js';
 import type { Store } from './store.js';
 
@@ -53,6 +53,7 @@ export class ArtifactFailures {
       return step;
     });
     const log = this.latestLog(runId, state.seq);
+    const scenario = mode === 'device' ? 'install' : text(task['goal']);
     const facts = {
       artifact_id: artifactId,
       revision: artifact.revision,
@@ -60,9 +61,10 @@ export class ArtifactFailures {
       state_event_id: state.event_id,
       status,
       scenario: artifact.scenario,
+      requested_goal: scenario,
       expected_result: mode === 'device'
         ? 'The selected APK installs with the published identity'
-        : 'The selected game reaches the foreground',
+        : `The selected game satisfies the requested goal: ${scenario}`,
       reproduction_refs: steps.map((step) => step.event_id),
       reproduction_steps: steps,
       occurred_at: state.timestamp,

@@ -2,7 +2,7 @@ import { statSync, existsSync } from 'node:fs';
 import { decode, object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { atomicText, within } from '../utilities/files.js';
-import { integer, type Fields } from '../utilities/values.js';
+import { canonical, integer, type Fields } from '../utilities/values.js';
 import { ArtifactEvent } from './event-repository.js';
 import type { Store } from './store.js';
 
@@ -10,7 +10,28 @@ import type { Store } from './store.js';
 export class ArtifactCatalog {
   constructor(private readonly store: Store) {}
 
-  publish(runId: string, issueId: string | null) {
+  /** A replacement must own separate installable bytes within the same business task. */
+  private original(runId: string, value: unknown, target: string, digest: string) {
+    if (value === undefined) return undefined;
+    const input = object(value);
+    const source = text(input['run_id']);
+    const index = integer(input['index']);
+    const execution = this.store.run(source);
+    if (execution['mode'] !== 'preprocessing' ||
+        execution['task_id'] !== this.store.run(runId)['task_id'])
+      throw new FrameworkError(ErrorCode.INVALID_STATE, 'Original APK belongs to another workspace');
+    const item = this.store.events(source, { kinds: ['preprocessing.apk.ready'] })
+      .findLast((event) => event.payload['index'] === index);
+    if (!item) throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED);
+    const metadata = decode('apk-metadata', item.payload['metadata']);
+    if (metadata.packageName !== target || metadata.sha256 === digest)
+      throw new FrameworkError(ErrorCode.INVALID_CONTRACT,
+        'A replacement requires distinct bytes for the same package');
+    const original = { run_id: source, index, sha256: metadata.sha256 };
+    return original;
+  }
+
+  publish(runId: string, issueId: string | null, origin: unknown) {
     const store = this.store;
     const task = store.input(runId);
     if (store.run(runId)['status'] !== 'succeeded' || task['kind'] !== 'gameplay' ||
@@ -33,11 +54,13 @@ export class ArtifactCatalog {
     const apk = within(store.runDirectory(sourceRun), apkRef);
     if (!existsSync(apk) || statSync(apk).size !== metadata.sizeBytes)
       throw new FrameworkError(ErrorCode.LOCAL_APK_CHANGED);
+    const original = this.original(runId, origin, metadata.packageName, metadata.sha256);
     const artifactId = `artifact_${runId}`;
     const previous = store.eventRecords.artifact(artifactId);
     if (previous) {
       const artifact = decode('published-artifact', previous);
-      if ((artifact.rework_issue ?? null) !== issueId)
+      if ((artifact.rework_issue ?? null) !== issueId ||
+          canonical(artifact.original ?? null) !== canonical(original ?? null))
         throw new FrameworkError(ErrorCode.INVALID_STATE, 'Publication provenance is immutable');
       return artifact;
     }
@@ -48,9 +71,10 @@ export class ArtifactCatalog {
       if (returned.kind !== 'artifact.issue.returned' ||
           returned.task_id !== store.run(runId)['task_id'])
         throw new FrameworkError(ErrorCode.INVALID_STATE, 'Reference is not a returned issue');
-      const original = decode('published-artifact',
+      const replaced = decode('published-artifact',
         store.eventRecords.artifact(text(returned.payload['artifact_id'])));
-      if (original.package_name !== metadata.packageName || original.sha256 === metadata.sha256)
+      if (replaced.package_name !== metadata.packageName || replaced.sha256 === metadata.sha256 ||
+          (replaced.original && canonical(replaced.original) !== canonical(original ?? null)))
         throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Rework requires a new build of the affected package');
     }
     const directory = `artifacts/catalog/${artifactId}`;
@@ -61,6 +85,7 @@ export class ArtifactCatalog {
       apk_index: apkIndex, apk_ref: apkRef, manifest_ref: manifestRef, package_name: metadata.packageName,
       sha256: metadata.sha256, instance_index: task['instance_index'],
       instance_id: task['instance_id'], scenario: 'activate-game',
+      ...(original ? { original } : {}),
       ...(issueId ? { rework_issue: issueId } : {}),
     });
     atomicText(within(store.runDirectory(runId), `${directory}/.version`), `${manifest.revision}\n`);
@@ -109,16 +134,19 @@ export class ArtifactCatalog {
 
   bind(spec: Fields): void {
     const preparedRun = spec['prepared_run'];
-    if (typeof preparedRun === 'string' &&
-        this.store.input(preparedRun)['artifact_id'] !== spec['artifact_id'])
-      throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Prepared artifact binding differs');
+    if (typeof preparedRun === 'string') {
+      const prepared = this.store.input(preparedRun);
+      const identity = ['artifact_id', 'source_run', 'apk_index', 'instance_index', 'target'];
+      if (identity.some((field) => prepared[field] !== spec[field]) ||
+          object(prepared['metadata'])['sha256'] !== object(spec['metadata'])['sha256'])
+        throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Prepared APK binding differs');
+    }
     if (spec['artifact_id'] === undefined) return;
     const artifact = this.available(text(spec['artifact_id']));
     if (spec['source_run'] !== artifact.source_run || spec['apk_index'] !== artifact.apk_index ||
         spec['instance_index'] !== artifact.instance_index ||
         spec['target'] !== artifact.package_name || object(spec['metadata'])['sha256'] !== artifact.sha256 ||
-        (spec['kind'] !== 'device_preparation' &&
-          (spec['kind'] !== 'gameplay' || spec['goal'] !== artifact.scenario)))
+        (spec['kind'] !== 'device_preparation' && spec['kind'] !== 'gameplay'))
       throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Artifact scope does not match the run');
   }
 

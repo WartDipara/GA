@@ -20,6 +20,9 @@ const paths = {
   operation: '$.payload.operation',
   apkHash: '$.payload.sha256',
   artifact: '$.payload.artifact_id',
+  originalRun: '$.payload.original.run_id',
+  originalIndex: '$.payload.original.index',
+  instanceIndex: '$.payload.instance_index',
   failure: '$.payload.failure_id',
   packageName: '$.payload.package_name',
 };
@@ -98,12 +101,25 @@ export class EventRepository {
       .where(and(eq(events.kind, ArtifactEvent.Isolated), eq(eventField('artifact'), id))).get());
   }
 
-  catalog(target: string | null, before: number | null, limit: number) {
+  private availablePublication() {
     const disabled = this.db.select({ id: eventField('artifact') }).from(events)
       .where(eq(events.kind, ArtifactEvent.Isolated));
+    return and(eq(events.kind, ArtifactEvent.Published), notInArray(events.event_id, disabled));
+  }
+
+  replacement(runId: string, index: number, instance: number) {
+    const row = this.db.select({ id: events.event_id }).from(events).where(and(
+      eq(eventField('originalRun'), runId),
+      eq(eventField('originalIndex'), index),
+      eq(eventField('instanceIndex'), instance),
+      this.availablePublication(),
+    )).orderBy(desc(events.seq)).limit(1).get();
+    return row?.id;
+  }
+
+  catalog(target: string | null, before: number | null, limit: number) {
     const rows = this.db.select(evidence).from(events).where(and(
-      eq(events.kind, ArtifactEvent.Published),
-      notInArray(events.event_id, disabled),
+      this.availablePublication(),
       target === null ? undefined : eq(eventField('packageName'), target),
       before === null ? undefined : lt(events.seq, before),
     )).orderBy(desc(events.seq)).limit(limit).all();

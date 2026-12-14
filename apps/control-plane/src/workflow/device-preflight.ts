@@ -1,4 +1,5 @@
-import { decode, object } from '@game-automation/contracts';
+import { packageWorkspace } from '../kernel/package-identity.js';
+import { decode, object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError, frameworkError } from '@game-automation/contracts/errors';
 import { Host } from '../kernel/host.js';
 import type { Fields } from '../utilities/values.js';
@@ -10,7 +11,6 @@ export async function verifyWorkflowDevices(
   runId: string,
   manifest: Fields,
   instances: number[],
-  sourceRun: string | undefined,
   preparationRuns: (string | undefined)[],
 ): Promise<void> {
   const { store } = execution;
@@ -41,9 +41,10 @@ export async function verifyWorkflowDevices(
           (input.instance_id !== null && input.instance_id !== session.instance_id) ||
           (input.serial !== null && input.serial !== session.serial))
         throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
-      // Only a bound preprocessing child identifies the same APK workspace on resume.
-      const apkKey = sourceRun ? `${sourceRun}:${apkIndex}` : null;
-      if (sourceRun && apkKey) store.reservations.assertDeviceWorkspaceAttached(sourceRun, apkKey);
+      const preparation = prepared ? store.input(prepared) : null;
+      const apkKey = preparation ? packageWorkspace(preparation) : null;
+      if (preparation && apkKey)
+        store.reservations.assertDeviceWorkspaceAttached(text(preparation['source_run']), apkKey);
       const { existing, conflicts, transferable } = store.reservations.deviceReservation(
         session.instance_id, instanceIndex, apkKey,
       );

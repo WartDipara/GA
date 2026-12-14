@@ -1,3 +1,4 @@
+import { packageWorkspace } from '../kernel/package-identity.js';
 import { eq, or } from 'drizzle-orm';
 import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite';
 import { text } from '@game-automation/contracts';
@@ -97,7 +98,7 @@ export class DeviceReservations {
     if (run['cancel_requested']) throw new FrameworkError(ErrorCode.CANCELLED);
     if (run['status'] !== 'running' ||
         !['device_preparation', 'gameplay'].includes(text(task['kind'])) ||
-        apkKey !== `${sourceRun}:${String(task['apk_index'])}` || index !== task['instance_index'])
+        apkKey !== packageWorkspace(task) || index !== task['instance_index'])
       throw new FrameworkError(ErrorCode.CAPABILITY_DENIED);
     this.assertDeviceWorkspaceAttached(sourceRun, apkKey);
     const { existing, conflicts, transferable } = this.deviceReservation(instance, index, apkKey);

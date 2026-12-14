@@ -10,10 +10,23 @@ export class Diagnostics {
   private windows = new Map<string, string[]>();
   private failure: FrameworkError | undefined;
 
-  constructor(private readonly runtime: Runtime) {}
+  private readonly collectLogs: boolean;
+
+  /** Device log access is independent of package instrumentation.
+   * Startup acceptance does not attest to any in-process event stream.
+   */
+  constructor(private readonly runtime: Runtime) {
+    this.collectLogs = runtime.host.supports('device.logs');
+    const monitoring = {
+      device_logs: this.collectLogs ? 'enabled' : 'unsupported',
+      engine_events: 'unsupported',
+    };
+    runtime.record('gameplay.monitoring.configured', monitoring);
+  }
 
   request(actionId: string | null = null): void {
     this.runtime.check();
+    if (!this.collectLogs) return;
     if (this.failure) throw this.failure;
     if (this.active) {
       this.runtime.record('gameplay.logs.skipped', {

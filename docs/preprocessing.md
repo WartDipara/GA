@@ -21,10 +21,38 @@ and a `next_before` cursor for `artifacts --before`. Catalog-bound runs inherit 
 through the explicit artifact reference. Isolation excludes the artifact from future run creation.
 Existing executions retain their recorded binding.
 
-New preprocessing results include an engine inventory derived from named native libraries in the
-APK archive. It records ABI coverage, engine candidates, and the supporting archive entries.
-A missing engine value indicates absent or conflicting markers. This inventory identifies
-analysis candidates. Device acceptance is required for any probe capability.
+### Supplying a replacement
+
+A blocked [factory workflow](workflow.md#package-routing) reports its original preprocessing
+run and APK index. For a separately built candidate, use a new private input list containing
+that candidate URL. Attach it to the original business task and use the assigned instance.
+The example assumes one candidate and a dedicated instance. Normal installation can remove an
+existing package and its data. Follow the [device preparation rules](device-preparation.md).
+
+```powershell
+uv run --locked game-auto preprocess --task-id <task_id> --input var/inputs/candidate.json
+uv run --locked game-auto prepare-device --from-run <candidate_run> --apk-index 0 --instance <index>
+uv run --locked game-auto play --prepared-run <device_run> --goal activate-game
+uv run --locked game-auto factory-publish <activation_run> --original-run <original_run> --original-index <apk_index>
+uv run --locked game-auto resume <workflow_run> --input var/inputs/apks.json
+```
+
+Both original fields are required together. The catalog verifies task ownership, matching package
+names, different SHA-256 digests and the candidate's startup evidence. The operator declares the
+build relationship. These checks do not establish how the candidate was built or which code it
+contains. An ordinary publication without that relationship remains available by explicit ID.
+The acceptance scenario and the requested test goal are separate fields in new failure records.
+
+Engine inventory runs on the factory route or on demand before native library preparation.
+
+```powershell
+uv run --locked game-auto factory-inspect-engine --from-run <original_run> --apk-index <index>
+```
+
+The inventory records ABI coverage, engine candidates and supporting archive entries.
+Older preprocessing metadata with an inventory remains readable. An absent engine indicates
+missing or conflicting markers.
+Probe capabilities require independent device evidence.
 
 ## Factory feedback
 
@@ -42,6 +70,7 @@ uv run --locked game-auto factory-publish <replacement_activation_run> --issue <
 ```
 
 A replacement must be a different accepted build of the affected package within the same task.
+For a linked build, repeat its original run and index when publishing the replacement.
 Its manifest and subsequent test bindings refer to the original issue. Publishing never starts
 a retest automatically.
 
