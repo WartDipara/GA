@@ -1,4 +1,4 @@
-import { decode, type ContractMap } from '@game-automation/contracts';
+import { decode } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
 import { selectFactoryOutput } from './factory.js';
 import type { Execution } from './execution.js';
@@ -7,6 +7,7 @@ import type { Fields } from '../utilities/values.js';
 export interface StageContext {
   outputs: Fields;
   apkIndex: number | null;
+  instanceId: string | null;
 }
 
 export interface Stage {
@@ -64,9 +65,10 @@ export class WorkflowBuilder {
   }
 }
 
-export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; stages: Stage[] } {
+export function buildWorkflow(value: unknown) {
   const task = decode('workflow', value);
   const useFactory = task.enable_package_factory && task.stages.includes('prepare');
+  const packageSource = useFactory ? 'factory' : 'preprocess';
   const modules: Stage[] = [
     {
       name: 'preprocess',
@@ -78,7 +80,7 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
     {
       name: 'environment',
       mode: 'emulators',
-      requires: [useFactory ? 'factory' : 'preprocess'],
+      requires: [packageSource],
       perApk: true,
       capabilities: ['emulator.discover'],
     },
@@ -86,7 +88,7 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
       name: 'prepare',
       revalidation: 'installation',
       mode: 'device',
-      requires: [useFactory ? 'factory' : 'preprocess', 'environment'],
+      requires: [packageSource, 'environment'],
       perApk: true,
       capabilities: ['emulator.session', 'device.inspect', 'device.uninstall', 'device.install'],
     },
@@ -147,6 +149,6 @@ export function buildWorkflow(value: unknown): { task: ContractMap['workflow']; 
       ErrorCode.WORKFLOW_INVALID,
       'Assign one distinct MuMu instance to each APK',
     );
-  const workflow = { task, stages };
+  const workflow = { task, stages, directSource: useFactory ? null : packageSource };
   return workflow;
 }

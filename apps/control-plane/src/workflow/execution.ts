@@ -216,7 +216,8 @@ export class Execution {
     if (['succeeded', 'failed', 'cancelled'].includes(text(run['status'])))
       throw new FrameworkError(ErrorCode.RUN_TERMINAL);
     const started = Date.now();
-    const ownsDeadline = ['workflow', 'gameplay'].includes(mode) && !this.store.input(runId)['workflow_run'];
+    const task = this.store.input(runId);
+    const ownsDeadline = ['workflow', 'gameplay'].includes(mode) && !task['workflow_run'];
     this.store.beginSegment(runId);
     let loadedManifest: Fields | null = null;
     try {
@@ -254,7 +255,6 @@ export class Execution {
       if (reserve < 1 || overhead < 1 || margin < 1 || margin > 100)
         throw new FrameworkError(ErrorCode.INVALID_STORAGE_POLICY);
       requireDiskSpace(this.store.runDirectory(runId), reserve);
-      const task = this.store.input(runId);
       let timeout = 0;
       if (mode === 'preprocessing')
         timeout = integer(object(application['preprocessing'])['batch_timeout_seconds']);
@@ -312,7 +312,7 @@ export class Execution {
       if (this.deadline.expired())
         this.store.event(runId, 'task.deadline.exhausted', this.deadline.context());
       this.store.command('transition', { run_id: runId, status, reason: failure.details() });
-      if (!this.store.database.failure) {
+      if (task['artifact_id'] && !this.store.database.failure) {
         try {
           await reviewArtifactFailure(this, runId, loadedManifest);
         } catch (reviewError) {
@@ -329,7 +329,7 @@ export class Execution {
       } finally {
         if (ownsDeadline) this.deadline.dispose();
         this.store.finishSegment(runId);
-        if (!this.store.input(runId)['workflow_run'] &&
+        if (!task['workflow_run'] &&
             settledStatuses.has(text(this.store.run(runId)['status']))) {
           if (mode === 'workflow') {
             for (const child of this.store.workflows.children(runId)) {

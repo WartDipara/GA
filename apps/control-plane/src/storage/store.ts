@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { join } from 'node:path';
 import { decode, object, text, type ContractMap } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError } from '@game-automation/contracts/errors';
+import { confirmPreparation } from '../kernel/package-identity.js';
 import { ActionLedger } from './action-ledger.js';
 import { ArtifactCatalog } from './artifact-catalog.js';
 import { ArtifactFailures } from './artifact-failures.js';
@@ -359,22 +360,13 @@ export class Store {
     const spec = params['spec'] == null ? this.task(taskId) : object(redact(params['spec']));
     this.task(taskId);
     const source = spec['prepared_run'] ?? spec['source_run'];
-    this.artifacts.bind(spec);
     if (source && this.run(text(source))['task_id'] !== taskId)
       throw new FrameworkError(ErrorCode.INVALID_STATE, 'Execution source belongs to another task');
+    if (typeof spec['prepared_run'] === 'string')
+      confirmPreparation(this.input(spec['prepared_run']), spec);
+    const binding = spec['artifact_id'] === undefined ? null : this.artifacts.binding(spec);
     const runId = this.runState.create(taskId, spec, params['mode'], subject(spec));
-    if (typeof spec['artifact_id'] === 'string') {
-      const artifact = this.artifacts.available(spec['artifact_id']);
-      const binding = {
-        artifact_id: artifact.artifact_id,
-        revision: artifact.revision,
-        sha256: artifact.sha256,
-        original: artifact.original ?? null,
-        accepted_scenario: artifact.scenario,
-        rework_issue: artifact.rework_issue ?? null,
-      };
-      this.event(runId, 'artifact.bound', binding);
-    }
+    if (binding) this.event(runId, 'artifact.bound', binding);
     this.writeTask(taskId);
     return runId;
   }
@@ -464,10 +456,13 @@ export class Store {
             throw new FrameworkError(ErrorCode.INTAKE_NEW_RUN_REQUIRED);
           return this.event(runId, 'task.supplement', { text: value });
         }
-        case 'reserve_device':
-          this.artifacts.checkInstance(this.input(runId), text(params['instance_id']));
-          this.deviceReservations.reserve(runId, params);
+        case 'reserve_device': {
+          const task = this.input(runId);
+          if (task['artifact_id'] !== undefined)
+            this.artifacts.checkInstance(text(task['artifact_id']), text(params['instance_id']));
+          this.deviceReservations.reserve(runId, params, task);
           break;
+        }
         case 'release_device':
           return this.deviceReservations.release(runId, params['apply'] === true);
         case 'begin_device_action':

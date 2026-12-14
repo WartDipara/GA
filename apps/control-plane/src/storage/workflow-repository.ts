@@ -24,7 +24,7 @@ export class WorkflowRepository {
 
   children(workflowId: string, mode?: string) {
     return this.db
-      .select({ id: runs.id, status: runs.status })
+      .select({ id: runs.id, status: runs.status, key: jsonField(runInputs.spec, '$.workflow_key') })
       .from(runs)
       .innerJoin(runInputs, eq(runInputs.run_id, runs.id))
       .where(and(

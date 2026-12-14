@@ -12,11 +12,16 @@ export async function verifyWorkflowDevices(
   manifest: Fields,
   instances: number[],
   preparationRuns: (string | undefined)[],
-): Promise<void> {
+  directSource: string | undefined,
+): Promise<string[]> {
   const { store } = execution;
   const host = Host.fromManifest(store, runId, manifest, execution.signal);
   const environment = object(object(manifest['application'])['environment']);
   const devices: Fields[] = [];
+  const instanceIds: string[] = [];
+  // Only the direct route owns the downloaded workspace before installation is scheduled.
+  const readySource = directSource && store.run(directSource)['status'] === 'succeeded'
+    ? directSource : null;
   store.command('transition', { run_id: runId, status: 'running', stage: 'device-preflight' });
   try {
     for (const [apkIndex, instanceIndex] of instances.entries()) {
@@ -41,8 +46,13 @@ export async function verifyWorkflowDevices(
           (input.instance_id !== null && input.instance_id !== session.instance_id) ||
           (input.serial !== null && input.serial !== session.serial))
         throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
-      const preparation = prepared ? store.input(prepared) : null;
+      instanceIds.push(session.instance_id);
+      device['instance_id'] = session.instance_id;
+      const downloaded = readySource ? { source_run: readySource, apk_index: apkIndex } : null;
+      const preparation = prepared ? store.input(prepared) : downloaded;
       const apkKey = preparation ? packageWorkspace(preparation) : null;
+      if (prepared && downloaded && apkKey !== packageWorkspace(downloaded))
+        throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);
       if (preparation && apkKey)
         store.reservations.assertDeviceWorkspaceAttached(text(preparation['source_run']), apkKey);
       const { existing, conflicts, transferable } = store.reservations.deviceReservation(
@@ -67,4 +77,5 @@ export async function verifyWorkflowDevices(
     throw error;
   }
   store.event(runId, 'workflow.device.preflight', { devices });
+  return instanceIds;
 }

@@ -268,6 +268,10 @@ interrupted host. Worker events cross to the plugin's RPC event loop through thr
 only that loop uses the stdio peer. SQLite and kernel state changes stay on the kernel event-loop
 thread. Download threads never share a database connection or another APK's mutable state.
 
+Installation and publication use the latest item checkpoint for the selected run and index.
+A queued, running or blocked retry supersedes any earlier ready record. Detailed download
+progress remains in the trace and status view.
+
 The kernel validates metadata, writes each `metadata.json`, and publishes
 `artifacts/preprocessing.json` as the batch summary. Status includes per-item results and the latest
 recorded progress. Calls, retry attempts, checkpoints, and AAPT2 output remain inspectable through

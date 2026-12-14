@@ -10,6 +10,21 @@ import type { Store } from './store.js';
 export class ArtifactCatalog {
   constructor(private readonly store: Store) {}
 
+  /** A later attempt supersedes earlier success, even when the retry has not finished. */
+  private readyItem(source: string, index: number) {
+    const latest = this.store.events(source, {
+      kinds: [
+        'preprocessing.apk.queued', 'preprocessing.apk.started',
+        'preprocessing.apk.ready', 'preprocessing.apk.blocked',
+      ],
+      reference: { field: 'apkIndex', value: index },
+      limit: 1,
+    }).at(-1);
+    if (latest?.kind !== 'preprocessing.apk.ready' || latest.payload['status'] !== 'ready')
+      throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED);
+    return latest.payload;
+  }
+
   /** A replacement must own separate installable bytes within the same business task. */
   private original(runId: string, value: unknown, target: string, digest: string) {
     if (value === undefined) return undefined;
@@ -20,10 +35,8 @@ export class ArtifactCatalog {
     if (execution['mode'] !== 'preprocessing' ||
         execution['task_id'] !== this.store.run(runId)['task_id'])
       throw new FrameworkError(ErrorCode.INVALID_STATE, 'Original APK belongs to another workspace');
-    const item = this.store.events(source, { kinds: ['preprocessing.apk.ready'] })
-      .findLast((event) => event.payload['index'] === index);
-    if (!item) throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED);
-    const metadata = decode('apk-metadata', item.payload['metadata']);
+    const item = this.readyItem(source, index);
+    const metadata = decode('apk-metadata', item['metadata']);
     if (metadata.packageName !== target || metadata.sha256 === digest)
       throw new FrameworkError(ErrorCode.INVALID_CONTRACT,
         'A replacement requires distinct bytes for the same package');
@@ -40,17 +53,16 @@ export class ArtifactCatalog {
     const sourceRun = text(task['source_run']);
     const apkIndex = integer(task['apk_index']);
     const metadata = decode('apk-metadata', task['metadata']);
-    const source = store.events(sourceRun, { kinds: ['preprocessing.apk.ready'] })
-      .findLast((event) => event.payload['index'] === apkIndex);
+    const source = this.readyItem(sourceRun, apkIndex);
     const installed = store.events(runId, { kinds: ['device.package.observed'], limit: 1 }).at(-1);
     const acceptance = store.events(runId, {
       kinds: ['gameplay.foreground.already_satisfied', 'gameplay.outcome'],
     }).findLast((event) => event.kind === 'gameplay.foreground.already_satisfied' ||
       (event.payload['source'] === 'device-runtime' && event.payload['status'] === 'verified'));
-    if (!source || !acceptance || installed?.payload['sha256'] !== metadata.sha256 ||
-        object(source.payload['metadata'])['sha256'] !== metadata.sha256)
+    if (!acceptance || installed?.payload['sha256'] !== metadata.sha256 ||
+        object(source['metadata'])['sha256'] !== metadata.sha256)
       throw new FrameworkError(ErrorCode.DEVICE_APK_REQUIRED, 'Matching APK acceptance evidence is missing');
-    const apkRef = text(source.payload['apk_ref']);
+    const apkRef = text(source['apk_ref']);
     const apk = within(store.runDirectory(sourceRun), apkRef);
     if (!existsSync(apk) || statSync(apk).size !== metadata.sizeBytes)
       throw new FrameworkError(ErrorCode.LOCAL_APK_CHANGED);
@@ -132,27 +144,26 @@ export class ArtifactCatalog {
     return decode('published-artifact', row);
   }
 
-  bind(spec: Fields): void {
-    const preparedRun = spec['prepared_run'];
-    if (typeof preparedRun === 'string') {
-      const prepared = this.store.input(preparedRun);
-      const identity = ['artifact_id', 'source_run', 'apk_index', 'instance_index', 'target'];
-      if (identity.some((field) => prepared[field] !== spec[field]) ||
-          object(prepared['metadata'])['sha256'] !== object(spec['metadata'])['sha256'])
-        throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Prepared APK binding differs');
-    }
-    if (spec['artifact_id'] === undefined) return;
+  binding(spec: Fields) {
     const artifact = this.available(text(spec['artifact_id']));
     if (spec['source_run'] !== artifact.source_run || spec['apk_index'] !== artifact.apk_index ||
         spec['instance_index'] !== artifact.instance_index ||
         spec['target'] !== artifact.package_name || object(spec['metadata'])['sha256'] !== artifact.sha256 ||
         (spec['kind'] !== 'device_preparation' && spec['kind'] !== 'gameplay'))
       throw new FrameworkError(ErrorCode.INVALID_CONTRACT, 'Artifact scope does not match the run');
+    const binding = {
+      artifact_id: artifact.artifact_id,
+      revision: artifact.revision,
+      sha256: artifact.sha256,
+      original: artifact.original ?? null,
+      accepted_scenario: artifact.scenario,
+      rework_issue: artifact.rework_issue ?? null,
+    };
+    return binding;
   }
 
-  checkInstance(spec: Fields, instance: string): void {
-    if (spec['artifact_id'] === undefined) return;
-    const row = this.store.eventRecords.artifact(text(spec['artifact_id']));
+  checkInstance(artifactId: string, instance: string): void {
+    const row = this.store.eventRecords.artifact(artifactId);
     const artifact = decode('published-artifact', row);
     if (artifact.instance_id !== instance)
       throw new FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED);

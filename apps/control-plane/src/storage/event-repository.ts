@@ -20,9 +20,11 @@ const paths = {
   operation: '$.payload.operation',
   apkHash: '$.payload.sha256',
   artifact: '$.payload.artifact_id',
+  apkIndex: '$.payload.index',
   originalRun: '$.payload.original.run_id',
   originalIndex: '$.payload.original.index',
   instanceIndex: '$.payload.instance_index',
+  instanceId: '$.payload.instance_id',
   failure: '$.payload.failure_id',
   packageName: '$.payload.package_name',
 };
@@ -40,7 +42,7 @@ export function eventField(field: EventField) {
 
 interface EventReference {
   field: EventField;
-  value: string;
+  value: string | number;
 }
 
 export interface EventQuery {
@@ -107,11 +109,12 @@ export class EventRepository {
     return and(eq(events.kind, ArtifactEvent.Published), notInArray(events.event_id, disabled));
   }
 
-  replacement(runId: string, index: number, instance: number) {
+  replacement(runId: string, index: number, instance: number, instanceId: string) {
     const row = this.db.select({ id: events.event_id }).from(events).where(and(
       eq(eventField('originalRun'), runId),
       eq(eventField('originalIndex'), index),
       eq(eventField('instanceIndex'), instance),
+      eq(eventField('instanceId'), instanceId),
       this.availablePublication(),
     )).orderBy(desc(events.seq)).limit(1).get();
     return row?.id;

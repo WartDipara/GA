@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from game_automation.errors import ErrorCode, FrameworkError
 
-from .factory_engine import inspect_engine
 from .gameplay import gameplay_task
 from .test_package import preparation_task
 
@@ -33,6 +32,8 @@ def environment_input(context):
 
 
 def factory_input(context):
+    from .factory_engine import inspect_engine
+
     return inspect_engine(context.store, context.outputs["preprocess"], context.apk_index)
 
 

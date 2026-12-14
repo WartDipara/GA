@@ -23,10 +23,11 @@ export class ArtifactFailures {
     const { store } = this;
     const task = store.input(runId);
     const artifactId = task['artifact_id'];
+    if (typeof artifactId !== 'string') return;
     const run = store.run(runId);
     const mode = run['mode'];
     const status = run['status'];
-    if ((mode !== 'device' && mode !== 'gameplay') || typeof artifactId !== 'string' ||
+    if ((mode !== 'device' && mode !== 'gameplay') ||
         (status !== RunStatus.Failed && status !== RunStatus.Blocked)) return;
 
     const state = store.events(runId, { kinds: [RunEvent.State], limit: 1 }).at(-1);

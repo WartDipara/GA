@@ -88,11 +88,10 @@ export class DeviceReservations {
     );
   }
 
-  reserve(runId: string, params: Fields): void {
+  reserve(runId: string, params: Fields, task: Fields): void {
     const instance = text(params['instance_id']);
     const apkKey = text(params['apk_key']);
     const index = integer(params['instance_index']);
-    const task = this.store.input(runId);
     const run = this.store.run(runId);
     const sourceRun = text(task['source_run']);
     if (run['cancel_requested']) throw new FrameworkError(ErrorCode.CANCELLED);

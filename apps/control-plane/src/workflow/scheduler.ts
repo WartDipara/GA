@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { object, text } from '@game-automation/contracts';
 import { ErrorCode, FrameworkError, frameworkError } from '@game-automation/contracts/errors';
 import { canonical, strings, uid, type Fields } from '../utilities/values.js';
+import type { Event } from '../storage/store.js';
 import { buildWorkflow, type Stage, type StageContext } from './assembly.js';
 import { verifyWorkflowDevices } from './device-preflight.js';
 import type { Execution } from './execution.js';
@@ -13,7 +14,7 @@ export class Scheduler {
   private readonly previousChildren = new Map<string, string>();
   private readonly selections = new Map<string, string>();
   private readonly completed = new Set<string>();
-  private readonly invalidated: Set<string>;
+  private readonly invalidated = new Map<string, string>();
 
   constructor(
     private readonly execution: Execution,
@@ -22,8 +23,6 @@ export class Scheduler {
     private readonly sourceFile: string | null,
   ) {
     const store = execution.store;
-    this.invalidated = this.invalidatedChildren(runId);
-    this.children = this.stageChildren(runId);
     const continuation = store.events(runId, { kinds: ['run.continued_from'], limit: 1 }).at(-1);
     if (continuation) {
       const previous = text(continuation.payload['run_id']);
@@ -34,82 +33,70 @@ export class Scheduler {
         canonical(store.input(previous)) !== canonical(task)
       )
         throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Continuation input differs');
-      this.restoreSelections(previous);
-      this.previousChildren = this.stageChildren(previous);
-      for (const [key, child] of this.previousChildren)
-        if (this.invalidated.has(child)) this.previousChildren.delete(key);
+      this.previousChildren = this.restoreStages(previous);
     }
-    for (const event of this.restoreSelections(runId)) {
-      if (!this.invalidated.has(String(event.payload['child_run'])))
-        this.completed.add(text(event.payload['key']));
-    }
-    for (const event of store.events(runId, { kinds: ['workflow.stage.started'] })) {
-      const span = event.span_id;
-      if (!span) continue;
-      const closed = store.events(runId, {
-        span,
-        kinds: ['workflow.stage.completed', 'workflow.stage.failed', 'workflow.stage.incomplete'],
-      });
-      if (!closed.length)
-        store.event(
-          runId,
-          'workflow.stage.incomplete',
-          { ...event.payload, status: 'unknown', duration_ms: null },
-          { span_id: span, parent_span_id: event.parent_span_id, request_id: event.request_id },
-        );
-    }
+    this.children = this.restoreStages(runId);
   }
 
-  /** A resumed stage must keep its selected revision even if the catalog has advanced. */
-  private restoreSelections(runId: string) {
-    const events = this.execution.store.events(runId, { kinds: ['workflow.stage.completed'] });
-    for (const { payload } of events) {
-      if (typeof payload['selection'] === 'string')
-        this.selections.set(text(payload['key']), payload['selection']);
-    }
-    return events;
-  }
-
-  private invalidatedChildren(runId: string): Set<string> {
-    const children = new Set(
-      this.execution.store
-        .events(runId, { kinds: ['workflow.stage.invalidated'] })
-        .map((event) => text(event.payload['child_run'])),
-    );
-    return children;
-  }
-
-  private stageChildren(runId: string): Map<string, string> {
+  /** Recover durable bindings and unfinished attempts in event order.
+   * Invalidated children remain reconciliation sources but cannot satisfy a stage again.
+   */
+  private restoreStages(runId: string): Map<string, string> {
     const store = this.execution.store;
-    const children = new Map<string, string>();
+    const current = runId === this.runId;
     const taskId = text(store.run(runId)['task_id']);
-    const invalidated = this.invalidatedChildren(runId);
+    const children = new Map<string, string>();
+    const pending = new Map<string, Event>();
+    const invalidated = new Set<string>();
+    const history = store.events(runId, {
+      kinds: [
+        'workflow.stage.started', 'workflow.stage.bound', 'workflow.stage.completed',
+        'workflow.stage.failed', 'workflow.stage.incomplete', 'workflow.stage.invalidated',
+      ],
+    });
+    for (const event of history) {
+      if (event.kind !== 'workflow.stage.invalidated') continue;
+      const id = text(event.payload['child_run']);
+      invalidated.add(id);
+      if (current) {
+        const key = text(event.payload['key']);
+        this.invalidated.set(key, id);
+        this.previousChildren.delete(key);
+      }
+    }
     const bind = (key: string, id: string): void => {
-      if (invalidated.has(id)) return;
-      const run = store.run(id);
-      const input = store.input(id);
-      if (run['task_id'] !== taskId || input['workflow_key'] !== key)
-        throw new FrameworkError(
-          ErrorCode.WORKFLOW_INVALID,
-          'Stage binding differs from its input',
-        );
-      const existing = children.get(key);
-      if (existing && existing !== id)
+      if (invalidated.has(id) || children.get(key) === id) return;
+      if (children.has(key))
         throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Duplicate stage execution');
+      if (store.run(id)['task_id'] !== taskId || store.input(id)['workflow_key'] !== key)
+        throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Stage binding differs from its input');
       children.set(key, id);
     };
-    for (const run of store.taskRuns(taskId)) {
-      const id = text(run['id']);
-      const input = store.input(id);
-      if (input['workflow_run'] !== runId) continue;
-      bind(text(input['workflow_key']), id);
+    // A child may have committed just before the parent recorded its binding.
+    for (const { id, key } of store.workflows.children(runId)) bind(text(key), id);
+    for (const event of history) {
+      const { kind, span_id: span, payload } = event;
+      if (current && span) {
+        if (kind === 'workflow.stage.started') pending.set(span, event);
+        else if (kind === 'workflow.stage.completed' || kind === 'workflow.stage.failed' ||
+                 kind === 'workflow.stage.incomplete') pending.delete(span);
+      }
+      if (kind !== 'workflow.stage.completed' && kind !== 'workflow.stage.bound') continue;
+      const key = text(payload['key']);
+      const child = payload['child_run'];
+      if (child != null) {
+        const id = text(child);
+        if (invalidated.has(id)) continue;
+        bind(key, id);
+      }
+      if (kind !== 'workflow.stage.completed') continue;
+      if (typeof payload['selection'] === 'string') this.selections.set(key, payload['selection']);
+      if (current) this.completed.add(key);
     }
-    // Reused children retain their original ownership; durable bindings connect later batches.
-    for (const event of store.events(runId, {
-      kinds: ['workflow.stage.bound', 'workflow.stage.completed'],
-    })) {
-      const child = event.payload['child_run'];
-      if (child != null) bind(text(event.payload['key']), text(child));
+    for (const [span, event] of pending) {
+      const payload = { ...event.payload, status: 'unknown', duration_ms: null };
+      const ids = { span_id: span, parent_span_id: event.parent_span_id, request_id: event.request_id };
+      store.event(runId, 'workflow.stage.incomplete', payload, ids);
     }
     return children;
   }
@@ -155,13 +142,8 @@ export class Scheduler {
           publication: 'after_business_outcome',
         });
       else {
-        const invalidation = store
-          .events(this.runId, { kinds: ['workflow.stage.invalidated'] })
-          .findLast((event) => event.payload['key'] === key);
-        const previous =
-          this.previousChildren.get(key) ??
-          (invalidation ? text(invalidation.payload['child_run']) : undefined);
-        if (!child && previous && !this.invalidated.has(previous)) {
+        const previous = this.invalidated.get(key) ?? this.previousChildren.get(key);
+        if (!child && previous && !this.invalidated.has(key)) {
           const old = store.run(previous);
           if (old['mode'] !== stage.mode)
             throw new FrameworkError(ErrorCode.WORKFLOW_INVALID, 'Stage mode changed');
@@ -188,7 +170,7 @@ export class Scheduler {
               { key, child_run: child, reason: 'current-device-state-changed' },
               { parent_span_id: span },
             );
-            this.invalidated.add(child);
+            this.invalidated.set(key, child);
             this.children.delete(key);
             this.previousChildren.delete(key);
             this.completed.delete(key);
@@ -262,13 +244,13 @@ export class Scheduler {
   }
 
   async run(): Promise<void> {
-    const { task, stages } = buildWorkflow(this.task);
+    const { task, stages, directSource } = buildWorkflow(this.task);
     if (stages.some((stage) => stage.mode === 'gameplay')) {
       await this.execution.tool('workflow_credentials', this.runId, {
         profile: task.credential_profile,
       });
     }
-    const context: StageContext = { outputs: {}, apkIndex: null };
+    const context: StageContext = { outputs: {}, apkIndex: null, instanceId: null };
     const manifest = await this.execution.manifest(this.runId);
     const providers = Object.values(object(manifest['plugins'])).flatMap((plugin) =>
       strings(object(plugin)['capabilities']),
@@ -286,13 +268,17 @@ export class Scheduler {
     };
     this.execution.store.event(this.runId, 'workflow.plan', plan);
     const device = stages.find((stage) => stage.mode === 'device');
+    let instanceIds: string[] = [];
     if (device) {
+      const source = directSource
+        ? this.children.get(directSource) ?? this.previousChildren.get(directSource)
+        : undefined;
       const preparationRuns = task.instances.map((_, index) => {
         const key = `apk:${index}:${device.name}`;
         return this.children.get(key) ?? this.previousChildren.get(key);
       });
-      await verifyWorkflowDevices(
-        this.execution, this.runId, manifest, task.instances, preparationRuns,
+      instanceIds = await verifyWorkflowDevices(
+        this.execution, this.runId, manifest, task.instances, preparationRuns, source,
       );
     }
     let index = 0;
@@ -308,7 +294,9 @@ export class Scheduler {
       let end = index;
       while (stages[end]?.perApk) end++;
       for (let apkIndex = 0; apkIndex < task.source_ids.length; apkIndex++) {
-        const item: StageContext = { outputs: { ...context.outputs }, apkIndex };
+        const item: StageContext = {
+          outputs: { ...context.outputs }, apkIndex, instanceId: instanceIds[apkIndex] ?? null,
+        };
         try {
           for (const next of stages.slice(index, end)) await this.step(next, item);
         } catch (error) {

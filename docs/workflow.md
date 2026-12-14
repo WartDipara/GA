@@ -51,14 +51,17 @@ Resume and new batches retain it. Older submissions without the field use the or
 The factory route inserts a per-APK `factory` stage before `environment` and `prepare`. A composition
 without installation remains unchanged. The stage checks the original bytes, records engine
 and ABI evidence, then selects the newest available [accepted replacement](preprocessing.md#artifact-catalog)
-for that exact preprocessing run, index and instance. Missing output blocks the workflow before
+for the original run, APK index, MuMu index and live instance ID. A recreated instance with the
+same index cannot inherit acceptance. Missing output blocks the workflow before
 installation. Other APKs follow the normal stop-on-block policy. No Hook builder ships with this
 release. An operator can prepare and publish a separate build under the same task while the
 workflow is blocked, then resume the parent. A successful selection pins its revision across
 resume and continuation. Isolation blocks reuse of the selection. Start a fresh workflow for
 a different selection.
 
-The installable APK owns the device reservation and action history. Each replacement has its
+The installable APK owns the device reservation and action history. On direct-route recovery,
+preflight checks the downloaded workspace even when preparation has no child execution yet.
+The factory route uses the replacement workspace once bound. Each replacement has its
 own preprocessing item. Republishing the same file keeps outstanding actions attached to that
 workspace. Gameplay checks the installed fingerprint and records progress by task, device, APK
 hash and credential profile. Startup acceptance permits attempting another goal. Only evidence

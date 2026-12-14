@@ -28,7 +28,10 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
     ],
   });
   const closing = lifecycle.filter((event) => event.payload['operation'] === 'close').at(-1);
-  const fault = store.events(runId, { kinds: Object.values(artifactFailureEvent), limit: 20 });
+  const bound = typeof store.input(runId)['artifact_id'] === 'string';
+  const fault = bound
+    ? store.events(runId, { kinds: Object.values(artifactFailureEvent), limit: 20 })
+    : [];
   const report = {
     run_id: runId,
     task_id: run['task_id'],
@@ -47,7 +50,9 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
       scope: 'Package-scoped lifecycle; emulator remains running',
     },
     reason: states.at(-1)?.payload['reason'] ?? null,
-    package_binding: store.events(runId, { kinds: ['artifact.bound'], limit: 1 }).at(-1)?.payload ?? null,
+    package_binding: bound
+      ? store.events(runId, { kinds: ['artifact.bound'], limit: 1 }).at(-1)?.payload ?? null
+      : null,
     monitoring: store.events(runId, {
       kinds: ['gameplay.monitoring.configured'], limit: 1,
     }).at(-1)?.payload ?? null,
@@ -74,7 +79,7 @@ function outcome(execution: Execution, runId: string, snapshot: Fields): void {
   const directory = join(store.runDirectory(runId), 'reports');
   atomicJson(join(directory, 'execution.json'), report);
   const escaped = escapeHtml(JSON.stringify(report, null, 2));
-  const failureReport = artifactFailureReport(store, runId, states.at(-1)?.event_id);
+  const failureReport = bound ? artifactFailureReport(store, runId, states.at(-1)?.event_id) : '';
   const document = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">

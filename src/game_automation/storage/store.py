@@ -349,6 +349,11 @@ class Store:
     def dispatch_device_action(self, run_id, action_id):
         self._write("dispatch_device_action", run_id=run_id, action_id=action_id)
 
+    def latest_apk_item(self, run_id, index, kinds):
+        params = {"run_id": run_id, "apk_index": index, "kinds": json.dumps(kinds)}
+        row = self.db.execute(read_query("latest-apk-item"), params).fetchone()
+        return json.loads(row[0])["payload"] if row else None
+
     def latest_device_action(self, run_id):
         task = self.run_task(run_id)
         apk_key = workspace_key(task)

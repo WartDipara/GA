@@ -7,14 +7,10 @@ from game_automation.plugin_sdk.credentials import load_profile, profile_path
 def gameplay_task(store, prepared_run, credential_profile, goal, actions=None, max_turns=0):
     if store.run(prepared_run)["status"] != "succeeded":
         raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    prepared = [
-        event["payload"]
-        for event in store.events(prepared_run)
-        if event["kind"] == "device.prepared"
-    ]
+    prepared = store.events(prepared_run, kinds=("device.prepared",), limit=1)
     if not prepared:
         raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    device = prepared[-1]
+    device = prepared[-1]["payload"]
     profile = profile_path(store.root, credential_profile)
     load_profile(profile)
     task = {

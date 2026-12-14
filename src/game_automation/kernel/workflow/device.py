@@ -7,7 +7,7 @@ from game_automation.utilities.files import within
 from game_automation.utilities.values import uid
 
 from .apk_identity import verify_apk_identity
-from .preprocessing import ready_apk
+from .test_package import installation_path
 
 
 def device_session_request(instance_index, command_timeout_seconds):
@@ -23,11 +23,8 @@ def device_session_request(instance_index, command_timeout_seconds):
 
 
 async def device_session(store, run_id, host, manifest, task):
-    previous = [
-        event["payload"]
-        for event in store.events(run_id, kinds=("device.session.bound",))
-        if event["kind"] == "device.session.bound"
-    ]
+    local = store.events(run_id, kinds=("device.session.bound",), limit=1)
+    previous = local
     if not previous:
         source_run = task.get("preparation_source_run")
         if source_run is None:
@@ -44,12 +41,9 @@ async def device_session(store, run_id, host, manifest, task):
                 or any(source_task.get(key) != task.get(key) for key in identity_fields)
             ):
                 raise FrameworkError(ErrorCode.DEVICE_IDENTITY_CHANGED)
-            previous = [
-                event["payload"]
-                for event in store.events(source_run, kinds=("device.session.bound",))
-            ]
+            previous = store.events(source_run, kinds=("device.session.bound",), limit=1)
     if previous:
-        request = previous[-1]["request"]
+        request = previous[-1]["payload"]["request"]
     else:
         request = device_session_request(
             task["instance_index"],
@@ -69,7 +63,7 @@ async def device_session(store, run_id, host, manifest, task):
         "manager_executable": result.get("manager_executable", request["manager_executable"]),
         "adb_executable": result["adb_executable"],
     }
-    if not store.events(run_id, kinds=("device.session.bound",)):
+    if not local:
         host.record("device.session.bound", {"request": bound, "session": result})
     return bound
 
@@ -153,11 +147,8 @@ async def remove_existing_package(store, run_id, host, session, before):
 
 
 async def prepare_device(store, run_id, host, manifest, task):
-    item = ready_apk(store, task["source_run"], task["apk_index"])
+    path = installation_path(store, task)
     metadata = task["metadata"]
-    if metadata != item["metadata"]:
-        raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED)
-    path = within(store.run_dir(task["source_run"]), item["apk_ref"])
     settings = manifest["application"]["device"]
     if type(settings["reserve_bytes"]) is not int or settings["reserve_bytes"] <= 0:
         raise FrameworkError(ErrorCode.INVALID_STORAGE_POLICY)

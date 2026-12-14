@@ -40,3 +40,12 @@ def preparation_task(
             raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED)
         task["artifact_id"] = artifact_id
     return task
+
+
+def installation_path(store, task):
+    """Recheck the checkpoint before the installer hashes the file and opens a device session."""
+    source = task["source_run"]
+    item = ready_apk(store, source, task["apk_index"])
+    if task["metadata"] != item["metadata"]:
+        raise FrameworkError(ErrorCode.LOCAL_APK_CHANGED)
+    return store.artifact_path(source, item["apk_ref"])

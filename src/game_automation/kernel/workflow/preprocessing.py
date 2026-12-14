@@ -12,6 +12,14 @@ from game_automation.utilities.values import digest, uid
 from .capacity import admit_apk_batch
 
 
+APK_ITEM_EVENTS = (
+    "preprocessing.apk.queued",
+    "preprocessing.apk.started",
+    "preprocessing.apk.ready",
+    "preprocessing.apk.blocked",
+)
+
+
 def read_batch(source_file, contracts):
     source_file = source_file.resolve()
     if source_file.stat().st_size > 4 * 1024 * 1024:
@@ -42,14 +50,14 @@ def read_batch(source_file, contracts):
 def ready_apk(store, source_run, index):
     """Read a prepared APK checkpoint for a downstream consumer.
 
-    Both the manifest and the APK must be present before another workflow can use the item.
+    A retry supersedes the previous ready event as soon as the item is queued again.
+    Keep detailed download progress out of the installation path.
     """
     if store.run(source_run)["mode"] != "preprocessing":
         raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    items = [item for item in preprocessing_status(store, source_run) if item["index"] == index]
-    if len(items) != 1 or items[0]["status"] != "ready":
+    item = store.latest_apk_item(source_run, index, APK_ITEM_EVENTS)
+    if not item or item["status"] != "ready":
         raise FrameworkError(ErrorCode.DEVICE_APK_REQUIRED)
-    item = items[0]
     if (
         not (store.run_dir(source_run) / "manifest.json").is_file()
         or not store.artifact_path(source_run, item["apk_ref"]).is_file()
@@ -68,12 +76,6 @@ def preprocessing_status(store, run_id):
     span_items = {}
     active_spans = {}
     legacy_index = None
-    item_events = {
-        "preprocessing.apk.queued",
-        "preprocessing.apk.started",
-        "preprocessing.apk.ready",
-        "preprocessing.apk.blocked",
-    }
     for event in store.events(run_id):
         kind = event["kind"]
         span_id = event["span_id"]
@@ -86,7 +88,7 @@ def preprocessing_status(store, run_id):
                 elif item["status"] == "queued" and state["to"] == "cancelled":
                     item["status"] = "cancelled"
             continue
-        if kind in item_events:
+        if kind in APK_ITEM_EVENTS:
             item = dict(event["payload"])
             index = item["index"]
             item["span_id"] = span_id

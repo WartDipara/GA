@@ -1,8 +1,6 @@
-from game_automation.kernel.workflow.factory_engine import inspect_engine
-from game_automation.kernel.workflow.native_input import NativeAnalysisInput
-
-
 def inspect_package(store, args):
+    from game_automation.kernel.workflow.factory_engine import inspect_engine
+
     metadata = inspect_engine(store, args.from_run, args.apk_index)
     result = {
         "source_run": args.from_run,
@@ -15,4 +13,6 @@ def inspect_package(store, args):
 
 
 def prepare_input(store, args):
+    from game_automation.kernel.workflow.native_input import NativeAnalysisInput
+
     return NativeAnalysisInput(store).prepare(args.from_run, args.apk_index, args.abi, args.library)
